@@ -20,7 +20,9 @@
 
 #include "abstractelementpropertieseditorwidget.h"
 #include <diagramcontext.h>
+#include <materiallist/materiallist.h>
 
+#include <QDateTime>
 #include <QList>
 #include <QMap>
 #include <QStringList>
@@ -30,13 +32,13 @@ class DeviceType;
 class Element;
 class ElementInfoPartWidget;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QSplitter;
 class QStackedWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QUndoCommand;
-struct MaterialRecord;
 
 /**
 	@brief The ElementArticlesWidget class
@@ -66,6 +68,9 @@ class ElementArticlesWidget : public AbstractElementPropertiesEditorWidget
 		QSize sizeHint() const override;
 		QSize minimumSizeHint() const override;
 
+	signals:
+		void materialTerminalsRequested(const QStringList &names);
+
 	protected:
 		void enableLiveEdit() override;
 		void disableLiveEdit() override;
@@ -88,6 +93,9 @@ class ElementArticlesWidget : public AbstractElementPropertiesEditorWidget
 		QString articleQuantity(int block) const;
 		void materialFromFile(int block);
 		void applyMaterialRecord(const MaterialRecord &record, int block);
+		void maybeApplyMaterialTerminals(const MaterialRecord &record);
+		void updateMaterialTerminalsDisplay();
+		QString lookupMaterialTerminals(const QString &designation) const;
 		ElementInfoPartWidget *partForKey(const QString &key) const;
 		void updateTypeRow();
 		void bringTypeNow();
@@ -118,6 +126,11 @@ class ElementArticlesWidget : public AbstractElementPropertiesEditorWidget
 		QLabel *m_type_label = nullptr;	///< the device type the model names
 		QPushButton *m_type_symbol_button = nullptr;
 		QPushButton *m_type_change_button = nullptr;
+		QLineEdit *m_terminals_display = nullptr;	///< read-only terminals from materials list (Article 1)
+		mutable QString m_material_cache_path;
+		mutable QDateTime m_material_cache_mtime;
+		mutable qint64 m_material_cache_size = -1;
+		mutable MaterialListData m_material_cache;
 		mutable QStringList m_library_types;	///< the user's, read once
 		mutable bool m_library_read = false;
 			///Live, the type is brought when the model's edit is finished

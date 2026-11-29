@@ -195,6 +195,7 @@ QStringList MaterialList::defaultColumns()
 {
 	QStringList columns = columnsForBlock(0);
 	columns << QStringLiteral("auxiliary");
+	columns << QStringLiteral("terminals");
 	return columns;
 }
 
@@ -368,6 +369,9 @@ QString MaterialList::translatedColumn(const QString &column)
 	if (column == QLatin1String("auxiliary")) {
 		return QCoreApplication::translate("MaterialList", "Auxiliary block");
 	}
+	if (column == QLatin1String("terminals")) {
+		return QCoreApplication::translate("MaterialList", "Terminals");
+	}
 
 	const QString translated = QETInformation::translatedInfoKey(column);
 	return translated.isEmpty() ? column : translated;
@@ -417,7 +421,35 @@ QMap<QString, QString> MaterialList::headerAliasMap()
 	const QString auxiliary_label = QCoreApplication::translate("MaterialList", "Auxiliary block").toLower();
 	map.insert(auxiliary_label, QStringLiteral("auxiliary"));
 
+	map.insert(QStringLiteral("terminals"), QStringLiteral("terminals"));
+	const QString terminals_label = QCoreApplication::translate("MaterialList", "Terminals").toLower();
+	map.insert(terminals_label, QStringLiteral("terminals"));
+
 	return map;
+}
+
+/**
+	@brief MaterialList::parseTerminalNames
+	Split a comma-separated terminal list from a material record (e.g. "1,2,3,4"
+	or "1, 3, 5, 2, 4, 6") into trimmed positional names.
+	Returns an empty list when @p raw contains no non-empty name.
+*/
+QStringList MaterialList::parseTerminalNames(const QString &raw)
+{
+	const QString trimmed = raw.trimmed();
+	if (trimmed.isEmpty()) {
+		return {};
+	}
+	QStringList names;
+	bool any_non_empty = false;
+	for (const QString &part : trimmed.split(QLatin1Char(','))) {
+		const QString name = part.trimmed();
+		if (!name.isEmpty()) {
+			any_non_empty = true;
+		}
+		names.append(name);
+	}
+	return any_non_empty ? names : QStringList();
 }
 
 /**

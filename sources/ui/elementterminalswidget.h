@@ -56,6 +56,7 @@ class ElementTerminalsWidget : public AbstractElementPropertiesEditorWidget
 		QString title() const override;
 		bool setLiveEdit(bool live_edit) override;
 		void updateUi() override;
+		void applyTerminalNames(const QStringList &names);
 
 	private:
 		/// One row of the table: the terminal it edits, the values the

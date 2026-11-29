@@ -31,17 +31,23 @@
 #include <materiallist/materiallist.h>
 #include <materiallist/materialselectiondialog.h>
 #include <qetgraphicsitem/element.h>
+#include <qetgraphicsitem/terminal.h>
 #include <qetinformation.h>
 #include <qetmessagebox.h>
 #include <qetproject.h>
 #include <undocommand/changeelementinformationcommand.h>
 #include <undocommand/setdevicetypecommand.h>
+#include <undocommand/setterminallabelcommand.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCursor>
 #include <QDialog>
+#include <QFileInfo>
 #include <QHash>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMetaMethod>
 #include <QPointer>
 #include <QMessageBox>
 #include <QDockWidget>
@@ -60,6 +66,8 @@
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <optional>
 
 namespace
 {
@@ -885,6 +893,29 @@ QWidget *ElementArticlesWidget::buildBlockPage(int block)
 		rows += 3;
 	}
 
+	if (block == 0) {
+		auto *term_box = new QWidget(container);
+		auto *term_layout = new QVBoxLayout(term_box);
+		term_layout->setContentsMargins(0, 0, 0, 0);
+		term_layout->setSpacing(2);
+		auto *term_label = new QLabel(
+			MaterialList::translatedColumn(QStringLiteral("terminals")), term_box);
+		m_terminals_display = new QLineEdit(term_box);
+		m_terminals_display->setObjectName(QStringLiteral("m_material_terminals_edit"));
+		m_terminals_display->setReadOnly(true);
+		m_terminals_display->setPlaceholderText(tr("Edited in materials list"));
+		m_terminals_display->setToolTip(
+			tr("Terminal designations from the materials list (edit in the Materials List; ignored when a Device type is set)"));
+		term_layout->addWidget(term_label);
+		term_layout->addWidget(m_terminals_display);
+
+		const int idx = int(columns.size());
+		const int term_row = idx / 2 + (model_row >= 0 && idx / 2 > model_row ? 3 : 0);
+		const int term_col = idx % 2;
+		grid->addWidget(term_box, term_row, term_col);
+		rows = qMax(rows, term_row + 1);
+	}
+
 	grid->setColumnStretch(0, 1);
 	grid->setColumnStretch(1, 1);
 	grid->setRowStretch(rows, 1);
@@ -925,6 +956,7 @@ void ElementArticlesWidget::updateUi()
 	ElementInfoWidget::populateSuggestions(m_element, m_parts);
 	refreshArticleList(selected_before);
 	updateTypeRow();
+	updateMaterialTerminalsDisplay();
 
 	if (was_live) {
 		enableLiveEdit();
@@ -1232,6 +1264,9 @@ void ElementArticlesWidget::removeCurrentArticle()
 	for (ElementInfoPartWidget *part : m_block_parts[block]) {
 		part->setText(QString());
 	}
+	if (block == 0 && m_terminals_display) {
+		m_terminals_display->clear();
+	}
 	if (block > 0) {
 		m_explicitly_added[block] = false;
 	}
@@ -1318,9 +1353,226 @@ void ElementArticlesWidget::applyMaterialRecord(const MaterialRecord &record, in
 
 	updateArticleListRow(block);
 
+	if (block == 0 && m_terminals_display) {
+		m_terminals_display->setText(record.value(QStringLiteral("terminals")).trimmed());
+	}
+
 	if (live_edit) {
 		enableLiveEdit();
 		bringTypeNow();
+	}
+
+	if (block == 0) {
+		maybeApplyMaterialTerminals(record);
+	}
+}
+
+/**
+	@brief ElementArticlesWidget::lookupMaterialTerminals
+	Look up the comma-separated terminal designations for @p designation
+	from the configured materials list file (cached by file timestamp & size).
+*/
+QString ElementArticlesWidget::lookupMaterialTerminals(const QString &designation) const
+{
+	const QString target = designation.trimmed();
+	if (target.isEmpty()) {
+		return QString();
+	}
+
+	QString path = MaterialList::configuredPath();
+	if (path.isEmpty()) {
+		path = MaterialList::defaultPath();
+	}
+	if (path.isEmpty()) {
+		return QString();
+	}
+
+	const QFileInfo fi(path);
+	if (!fi.exists() || !fi.isFile()) {
+		m_material_cache_path = path;
+		m_material_cache_mtime = QDateTime();
+		m_material_cache_size = -1;
+		m_material_cache = MaterialListData();
+		return QString();
+	}
+
+	if (path != m_material_cache_path
+			|| fi.lastModified() != m_material_cache_mtime
+			|| fi.size() != m_material_cache_size) {
+		MaterialListData data;
+		if (MaterialList::load(path, &data)) {
+			m_material_cache = data;
+		} else {
+			m_material_cache = MaterialListData();
+		}
+		m_material_cache_path = path;
+		m_material_cache_mtime = fi.lastModified();
+		m_material_cache_size = fi.size();
+	}
+
+	for (const MaterialRecord &rec : std::as_const(m_material_cache.records)) {
+		if (rec.value(QStringLiteral("designation")).trimmed()
+				.compare(target, Qt::CaseInsensitive) == 0) {
+			return rec.value(QStringLiteral("terminals")).trimmed();
+		}
+	}
+	return QString();
+}
+
+/**
+	@brief ElementArticlesWidget::updateMaterialTerminalsDisplay
+	Refresh the read-only Terminals field on Article 1 from the materials list.
+*/
+void ElementArticlesWidget::updateMaterialTerminalsDisplay()
+{
+	if (!m_terminals_display) {
+		return;
+	}
+	const ElementInfoPartWidget *desig_part = partForKey(QETInformation::ELMT_DESIGNATION);
+	const QString designation = desig_part ? desig_part->text().trimmed() : QString();
+	m_terminals_display->setText(lookupMaterialTerminals(designation));
+}
+
+/**
+	@brief ElementArticlesWidget::maybeApplyMaterialTerminals
+	Transfer terminal designations from Article 1 of a materials list record
+	to the symbol's Terminals tab after optional per-project confirmation.
+	Skipped when:
+	- the record has no terminal names,
+	- a DeviceType is set (DeviceType manages per-part pins),
+	- the symbol has no editable non-master terminals, or
+	- all target terminals already carry those names.
+*/
+void ElementArticlesWidget::maybeApplyMaterialTerminals(const MaterialRecord &record)
+{
+	if (!m_element) {
+		return;
+	}
+
+	const QStringList names = MaterialList::parseTerminalNames(
+		record.value(QStringLiteral("terminals")));
+	if (names.isEmpty()) {
+		return;
+	}
+
+		//DeviceType takes precedence over simple article terminal lists.
+	if (!record.value(QETInformation::ELMT_DEVICE_TYPE).trimmed().isEmpty()) {
+		return;
+	}
+	if (const ElementInfoPartWidget *type_part = partForKey(QETInformation::ELMT_DEVICE_TYPE)) {
+		if (!type_part->text().trimmed().isEmpty()) {
+			return;
+		}
+	}
+
+	QList<Terminal *> eligible;
+	for (Terminal *t : m_element->terminals()) {
+		if (t && !t->useMasterLabel()) {
+			eligible.append(t);
+		}
+	}
+	if (eligible.isEmpty()) {
+		return;
+	}
+
+	QStringList preview_pairs;
+	bool any_change = false;
+	const int pair_count = qMin(eligible.size(), names.size());
+	for (int i = 0; i < pair_count; ++i) {
+		const QString next_name = names.at(i);
+		if (next_name.isEmpty()) {
+			continue;
+		}
+		const QString cur_name = eligible.at(i)->label().m_name;
+		if (cur_name != next_name) {
+			any_change = true;
+		}
+		const QString from_str = cur_name.isEmpty() ? QStringLiteral("(%1)").arg(i + 1) : cur_name;
+		preview_pairs.append(QStringLiteral("%1 → %2").arg(from_str, next_name));
+	}
+	if (!any_change) {
+		return;
+	}
+
+	QETProject *project = (m_element->diagram()) ? m_element->diagram()->project() : nullptr;
+	const auto policy = project
+		? project->materialTerminalsPolicy()
+		: QETProject::MaterialTerminalsPolicy::Ask;
+
+	if (policy == QETProject::MaterialTerminalsPolicy::NeverApply) {
+		return;
+	}
+
+	if (policy == QETProject::MaterialTerminalsPolicy::Ask) {
+		QMessageBox box(this);
+		box.setIcon(QMessageBox::Question);
+		box.setWindowTitle(tr("Apply terminal designations"));
+		box.setText(tr("Do you want to apply the terminal designations from this article to the symbol?"));
+
+		QString details = preview_pairs.join(QStringLiteral(", "));
+		if (names.size() != eligible.size()) {
+			details += QLatin1Char('\n')
+				+ tr("Note: the article lists %1 terminal(s), while this symbol has %2 editable terminal(s).")
+					  .arg(names.size())
+					  .arg(eligible.size());
+		}
+		box.setInformativeText(details);
+		box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+		box.setDefaultButton(QMessageBox::Yes);
+
+		QCheckBox *remember = nullptr;
+		if (project) {
+			remember = new QCheckBox(tr("Do not ask again for this project"), &box);
+			box.setCheckBox(remember);
+		}
+
+		const bool accepted = (box.exec() == QMessageBox::Yes);
+		if (project && remember && remember->isChecked()) {
+			project->setMaterialTerminalsPolicy(
+				accepted
+					? QETProject::MaterialTerminalsPolicy::AlwaysApply
+					: QETProject::MaterialTerminalsPolicy::NeverApply);
+		}
+		if (!accepted) {
+			return;
+		}
+	}
+
+	if (isSignalConnected(QMetaMethod::fromSignal(&ElementArticlesWidget::materialTerminalsRequested))) {
+		emit materialTerminalsRequested(names);
+		return;
+	}
+
+	if (!m_element->diagram()) {
+		return;
+	}
+	const QHash<QUuid, TerminalLabel> labels = m_element->terminalLabels();
+	QList<SetTerminalLabelCommand::Change> changes;
+	for (int i = 0; i < pair_count; ++i) {
+		const QString next_name = names.at(i);
+		if (next_name.isEmpty()) {
+			continue;
+		}
+		Terminal *t = eligible.at(i);
+		TerminalLabel lbl = t->label();
+		if (lbl.m_name == next_name) {
+			continue;
+		}
+		lbl.m_name = next_name;
+		const QUuid uuid = t->stableUuid();
+		const auto found = labels.constFind(uuid);
+		const std::optional<TerminalLabel> was = (found == labels.constEnd())
+			? std::nullopt
+			: std::optional<TerminalLabel>(found.value());
+		const std::optional<TerminalLabel> want = (lbl == t->definitionLabel())
+			? std::nullopt
+			: std::optional<TerminalLabel>(lbl);
+		if (was != want) {
+			changes.append({uuid, was, want});
+		}
+	}
+	if (!changes.isEmpty()) {
+		m_element->diagram()->undoStack().push(new SetTerminalLabelCommand(m_element.data(), changes));
 	}
 }
 

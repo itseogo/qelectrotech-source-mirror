@@ -416,6 +416,15 @@ class QETProject : public QObject
 		void setDesignationDisplay(DesignationDisplay display);
 		bool followDeviceTypes() const;
 		void setFollowDeviceTypes(bool follow);
+			/// Runtime-only preference for applying terminal designations
+			/// from Article 1 of the materials list to a symbol's terminals
+		enum class MaterialTerminalsPolicy {
+			Ask,
+			AlwaysApply,
+			NeverApply
+		};
+		MaterialTerminalsPolicy materialTerminalsPolicy() const {return m_material_terminals_policy;}
+		void setMaterialTerminalsPolicy(MaterialTerminalsPolicy policy) {m_material_terminals_policy = policy;}
 		const ProjectLanguages &languages() const {return m_languages;}
 		void setLanguages(const ProjectLanguages &languages);
 		const PotentialTypes &potentialTypes() const {return m_potential_types;}
@@ -832,6 +841,8 @@ class QETProject : public QObject
 			/// Placing and linking follow the device types, see
 			/// followDeviceTypes()
 		bool m_follow_device_types = false;
+			/// Runtime preference for applying terminal names from materials list
+		MaterialTerminalsPolicy m_material_terminals_policy = MaterialTerminalsPolicy::Ask;
 			/// The texts in other languages, see ProjectLanguages
 		ProjectLanguages m_languages;
 			/// The potential types and whether conductors are drawn from them

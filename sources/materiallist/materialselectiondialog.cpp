@@ -84,6 +84,11 @@ class MaterialValueDelegate : public QStyledItemDelegate
 					line_edit->setPlaceholderText(
 						MaterialSelectionDialog::tr("e.g. 80.5"));
 				}
+				else if (column == QLatin1String("terminals"))
+				{
+					line_edit->setPlaceholderText(
+						MaterialSelectionDialog::tr("e.g. 1,2,3,4"));
+				}
 			}
 			return editor;
 		}

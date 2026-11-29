@@ -408,7 +408,14 @@ void ElementPropertiesWidget::updateUi()
 		m_list_editor << new PotentialSourcesWidget(m_element, this);
 		//The names of the terminals and how they are drawn, this copy of
 		//the symbol's own
-	m_list_editor << new ElementTerminalsWidget(m_element, this);
+	auto *terminals_widget = new ElementTerminalsWidget(m_element, this);
+	m_list_editor << terminals_widget;
+	for (AbstractElementPropertiesEditorWidget *aepew : std::as_const(m_list_editor)) {
+		if (auto *articles_widget = qobject_cast<ElementArticlesWidget *>(aepew)) {
+			connect(articles_widget, &ElementArticlesWidget::materialTerminalsRequested,
+					terminals_widget, &ElementTerminalsWidget::applyTerminalNames);
+		}
+	}
 	m_list_editor << new DynamicElementTextItemEditor(m_element, this);
 
 		//Add each editors in tab widget

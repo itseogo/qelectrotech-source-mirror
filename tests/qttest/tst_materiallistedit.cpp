@@ -45,6 +45,7 @@ class tst_materiallistedit : public QObject
 		void testImportAndExportCsv();
 		void testRemoveEntry();
 		void testDuplicateEntry();
+		void testTerminalsColumnRoundTripAndNotInElementInfo();
 };
 
 void tst_materiallistedit::testUpdateRecordPreservesRowsAndExtra()
@@ -535,6 +536,37 @@ void tst_materiallistedit::testDuplicateEntry()
 	QCOMPARE(reloaded.records.at(2).value(QStringLiteral("designation")), QStringLiteral("ART100 (2)"));
 	QCOMPARE(reloaded.records.at(3).value(QStringLiteral("designation")), QStringLiteral("ART100 (3)"));
 	QCOMPARE(reloaded.records.at(3).value(QStringLiteral("manufacturer")), QStringLiteral("Siemens"));
+}
+
+void tst_materiallistedit::testTerminalsColumnRoundTripAndNotInElementInfo()
+{
+	QVERIFY(MaterialList::defaultColumns().contains(QStringLiteral("terminals")));
+	QCOMPARE(MaterialList::parseTerminalNames(QStringLiteral("1, 2, 3, 4")),
+			 QStringList({QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"), QStringLiteral("4")}));
+	QVERIFY(MaterialList::parseTerminalNames(QStringLiteral("   ")).isEmpty());
+	QVERIFY(MaterialList::parseTerminalNames(QStringLiteral(", ,")).isEmpty());
+
+	MaterialRecord rec;
+	rec.setValue(QStringLiteral("designation"), QStringLiteral("ETN.236426"));
+	rec.setValue(QStringLiteral("description"), QStringLiteral("MCB 16A 3p C"));
+	rec.setValue(QStringLiteral("terminals"), QStringLiteral("1,3,5,2,4,6"));
+
+	// "terminals" must stay out of Element::elementInformations() (no XML/qetdb schema change).
+	const QHash<QString, QString> info0 = MaterialList::elementInfoFor(rec, 0);
+	QVERIFY(info0.contains(QStringLiteral("designation")));
+	QVERIFY(!info0.contains(QStringLiteral("terminals")));
+
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QString csv_path = dir.filePath(QStringLiteral("terminals_col.csv"));
+	QString err;
+	QVERIFY2(MaterialList::createFile(csv_path, &err), qPrintable(err));
+	QVERIFY2(MaterialList::appendRecord(csv_path, rec, &err), qPrintable(err));
+
+	MaterialListData loaded;
+	QVERIFY2(MaterialList::load(csv_path, &loaded, &err), qPrintable(err));
+	QCOMPARE(loaded.records.size(), 1);
+	QCOMPARE(loaded.records.first().value(QStringLiteral("terminals")), QStringLiteral("1,3,5,2,4,6"));
 }
 
 QET_APP_TEST_MAIN(tst_materiallistedit)

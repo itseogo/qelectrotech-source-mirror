@@ -332,3 +332,39 @@ bool ElementTerminalsWidget::setLiveEdit(bool live_edit)
 	m_live_edit = live_edit;
 	return true;
 }
+
+/**
+	@brief ElementTerminalsWidget::applyTerminalNames
+	Apply positional terminal names from an article's materials list record
+	to this symbol's non-master terminals, preserving each terminal's
+	visibility checkbox and text formatting.
+*/
+void ElementTerminalsWidget::applyTerminalNames(const QStringList &names)
+{
+	if (names.isEmpty()) {
+		return;
+	}
+
+	bool any_changed = false;
+	int name_index = 0;
+	for (int row = 0; row < m_rows.size() && name_index < names.size(); ++row) {
+		Row &entry = m_rows[row];
+		if (!entry.terminal || entry.terminal->useMasterLabel()) {
+			continue;
+		}
+		const QString next_name = names.at(name_index++);
+		if (next_name.isEmpty()) {
+			continue;
+		}
+		if (entry.label.m_name != next_name) {
+			entry.label.m_name = next_name;
+			entry.touched = true;
+			showRowValues(row);
+			any_changed = true;
+		}
+	}
+
+	if (any_changed && m_live_edit) {
+		apply();
+	}
+}

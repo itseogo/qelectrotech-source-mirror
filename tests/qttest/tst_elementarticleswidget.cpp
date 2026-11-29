@@ -5,6 +5,7 @@
 #include "materiallist/materiallist.h"
 #include "projectview.h"
 #include "qetgraphicsitem/element.h"
+#include "qetgraphicsitem/terminal.h"
 #include "qetinformation.h"
 #include "qetproject.h"
 #include "ui/customelementinfopartwidget.h"
@@ -12,12 +13,17 @@
 #include "ui/elementinfopartwidget.h"
 #include "ui/elementinfowidget.h"
 #include "ui/elementpropertieswidget.h"
+#include "ui/elementterminalswidget.h"
 #include "undocommand/changeelementinformationcommand.h"
 
+#include <QCheckBox>
 #include <QDockWidget>
+#include <QFile>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QUndoStack>
@@ -331,6 +337,120 @@ class tst_elementarticleswidget : public QObject
 			QCOMPARE(m_element->elementInformations().value(QETInformation::ELMT_FUNCTION).toString(), QStringLiteral("Circuit breaker"));
 			QCOMPARE(findPart(info_widget, QETInformation::ELMT_FUNCTION)->text(), QStringLiteral("Circuit breaker"));
 			QCOMPARE(findPart(info_widget, QETInformation::ELMT_PLANT)->text(), QStringLiteral("P2"));
+		}
+
+		void materialTerminalsTransferRespectsPolicyArticleOneAndDeviceType()
+		{
+			// Find a simple element with at least 2 terminals for this test.
+			Element *target = nullptr;
+			QETProject *project = m_diagram->project();
+			for (Diagram *d : project->diagrams()) {
+				for (QGraphicsItem *item : d->items()) {
+					if (item->type() == Element::Type) {
+						auto *el = static_cast<Element *>(item);
+						if (el->linkType() == Element::Simple && el->terminals().size() >= 2) {
+							target = el;
+							break;
+						}
+					}
+				}
+				if (target) {
+					break;
+				}
+			}
+			QVERIFY2(target, "no simple element with >= 2 terminals found");
+
+			const QList<Terminal *> terms = target->terminals();
+			const QString orig0 = terms.at(0)->label().m_name;
+			const QString orig1 = terms.at(1)->label().m_name;
+			const bool orig_show0 = terms.at(0)->label().m_show_name;
+			const bool orig_show1 = terms.at(1)->label().m_show_name;
+
+			const auto prev_policy = project->materialTerminalsPolicy();
+			const QString prev_path = MaterialList::configuredPath();
+			const QString csv_path = m_dir.filePath(QStringLiteral("terminals_articles.csv"));
+			{
+				QFile f(csv_path);
+				QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+				f.write("designation;description;terminals\n"
+						"TERM.ART1;Breaker;11,12,13,14\n");
+			}
+			MaterialList::setConfiguredPath(csv_path);
+
+			ElementPropertiesWidget props(target);
+			auto *articles = props.findChild<ElementArticlesWidget *>();
+			auto *terminals_tab = props.findChild<ElementTerminalsWidget *>();
+			QVERIFY(articles && terminals_tab);
+
+			auto *term_display = articles->findChild<QLineEdit *>(QStringLiteral("m_material_terminals_edit"));
+			QVERIFY(term_display);
+			QVERIFY(term_display->isReadOnly());
+
+			// 1) NeverApply leaves terminal names untouched.
+			project->setMaterialTerminalsPolicy(QETProject::MaterialTerminalsPolicy::NeverApply);
+			MaterialRecord rec;
+			rec.setValue(QStringLiteral("designation"), QStringLiteral("TERM.ART1"));
+			rec.setValue(QStringLiteral("terminals"), QStringLiteral("11,12,13,14"));
+			articles->applyMaterialRecord(rec, 0);
+			QCOMPARE(term_display->text(), QStringLiteral("11,12,13,14"));
+			props.apply();
+			QCOMPARE(terms.at(0)->label().m_name, orig0);
+			QCOMPARE(terms.at(1)->label().m_name, orig1);
+
+			// 2) AlwaysApply on Article 1 writes into the Terminals tab, preserves Show checkboxes,
+			//    and commits on Apply (and reverts cleanly on Undo).
+			project->setMaterialTerminalsPolicy(QETProject::MaterialTerminalsPolicy::AlwaysApply);
+			articles->applyMaterialRecord(rec, 0);
+			auto *term_table = terminals_tab->findChild<QTableWidget *>();
+			QVERIFY(term_table && term_table->rowCount() >= 2);
+			auto *row0_edit = qobject_cast<QLineEdit *>(term_table->cellWidget(0, 1));
+			auto *row1_edit = qobject_cast<QLineEdit *>(term_table->cellWidget(1, 1));
+			auto *row0_show = qobject_cast<QCheckBox *>(term_table->cellWidget(0, 0));
+			auto *row1_show = qobject_cast<QCheckBox *>(term_table->cellWidget(1, 0));
+			QVERIFY(row0_edit && row1_edit && row0_show && row1_show);
+			QCOMPARE(row0_edit->text(), QStringLiteral("11"));
+			QCOMPARE(row1_edit->text(), QStringLiteral("12"));
+			QCOMPARE(row0_show->isChecked(), orig_show0);
+			QCOMPARE(row1_show->isChecked(), orig_show1);
+
+			// Not committed to element yet until Apply in modal mode.
+			QCOMPARE(terms.at(0)->label().m_name, orig0);
+			props.apply();
+			QCOMPARE(terms.at(0)->label().m_name, QStringLiteral("11"));
+			QCOMPARE(terms.at(1)->label().m_name, QStringLiteral("12"));
+			QCOMPARE(terms.at(0)->label().m_show_name, orig_show0);
+			QCOMPARE(terms.at(1)->label().m_show_name, orig_show1);
+
+			// 3) Empty terminals field in Article 1 must not overwrite existing terminal names.
+			MaterialRecord empty_terms;
+			empty_terms.setValue(QStringLiteral("designation"), QStringLiteral("NO.TERMS"));
+			articles->applyMaterialRecord(empty_terms, 0);
+			QCOMPARE(term_display->text(), QString());
+			props.apply();
+			QCOMPARE(terms.at(0)->label().m_name, QStringLiteral("11"));
+			QCOMPARE(terms.at(1)->label().m_name, QStringLiteral("12"));
+
+			// 4) Auxiliary Article 2 with terminals must be ignored (only Article 1 applies).
+			MaterialRecord aux_rec;
+			aux_rec.setValue(QStringLiteral("designation"), QStringLiteral("AUX.1"));
+			aux_rec.setValue(QStringLiteral("terminals"), QStringLiteral("91,92"));
+			articles->applyMaterialRecord(aux_rec, 1);
+			props.apply();
+			QCOMPARE(terms.at(0)->label().m_name, QStringLiteral("11"));
+			QCOMPARE(terms.at(1)->label().m_name, QStringLiteral("12"));
+
+			// 5) DeviceType takes precedence: article with device_type does not overwrite terminals.
+			MaterialRecord dt_rec;
+			dt_rec.setValue(QStringLiteral("designation"), QStringLiteral("DT.1"));
+			dt_rec.setValue(QStringLiteral("device_type"), QStringLiteral("CONTR10"));
+			dt_rec.setValue(QStringLiteral("terminals"), QStringLiteral("A1,A2"));
+			articles->applyMaterialRecord(dt_rec, 0);
+			props.apply();
+			QCOMPARE(terms.at(0)->label().m_name, QStringLiteral("11"));
+			QCOMPARE(terms.at(1)->label().m_name, QStringLiteral("12"));
+
+			project->setMaterialTerminalsPolicy(prev_policy);
+			MaterialList::setConfiguredPath(prev_path);
 		}
 };
 

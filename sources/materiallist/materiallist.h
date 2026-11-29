@@ -112,6 +112,7 @@ class MaterialList
 		static QHash<QString, QString> elementInfoFor(const MaterialRecord &record, int block);
 		static QString translatedColumn(const QString &column);
 		static QStringList translatedHeader(const QStringList &columns);
+		static QStringList parseTerminalNames(const QString &raw);
 
 		//File io
 		static bool load(const QString &path, MaterialListData *data, QString *error = nullptr);
