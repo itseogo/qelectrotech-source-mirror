@@ -72,6 +72,7 @@ namespace QETInformation
 	static QString ELMT_MANUFACTURER                 = "manufacturer";
 	static QString ELMT_MANUFACTURER_REF             = "manufacturer_reference";
 	static QString ELMT_MACHINE_MANUFACTURER_REF     = "machine_manufacturer_reference";
+	static QString ELMT_EAN                          = "ean";
 	static QString ELMT_SUPPLIER                     = "supplier";
 	static QString ELMT_QUANTITY                     = "quantity";
 	static QString ELMT_MODEL                        = "model";
@@ -98,6 +99,7 @@ namespace QETInformation
 	static QString ELMT_MANUFACTURER_AUX1                 = "manufacturer_auxiliary1";
 	static QString ELMT_MANUFACTURER_REF_AUX1             = "manufacturer_reference_auxiliary1";
 	static QString ELMT_MACHINE_MANUFACTURER_REF_AUX1     = "machine_manufacturer_reference_auxiliary1";
+	static QString ELMT_EAN_AUX1                          = "ean_auxiliary1";
 	static QString ELMT_SUPPLIER_AUX1                     = "supplier_auxiliary1";
 	static QString ELMT_QUANTITY_AUX1                     = "quantity_auxiliary1";
 	static QString ELMT_UNITY_AUX1                        = "unity_auxiliary1";
@@ -107,6 +109,7 @@ namespace QETInformation
 	static QString ELMT_MANUFACTURER_AUX2                 = "manufacturer_auxiliary2";
 	static QString ELMT_MANUFACTURER_REF_AUX2             = "manufacturer_reference_auxiliary2";
 	static QString ELMT_MACHINE_MANUFACTURER_REF_AUX2     = "machine_manufacturer_reference_auxiliary2";
+	static QString ELMT_EAN_AUX2                          = "ean_auxiliary2";
 	static QString ELMT_SUPPLIER_AUX2                     = "supplier_auxiliary2";
 	static QString ELMT_QUANTITY_AUX2                     = "quantity_auxiliary2";
 	static QString ELMT_UNITY_AUX2                        = "unity_auxiliary2";
@@ -116,6 +119,7 @@ namespace QETInformation
 	static QString ELMT_MANUFACTURER_AUX3                 = "manufacturer_auxiliary3";
 	static QString ELMT_MANUFACTURER_REF_AUX3             = "manufacturer_reference_auxiliary3";
 	static QString ELMT_MACHINE_MANUFACTURER_REF_AUX3     = "machine_manufacturer_reference_auxiliary3";
+	static QString ELMT_EAN_AUX3                          = "ean_auxiliary3";
 	static QString ELMT_SUPPLIER_AUX3                     = "supplier_auxiliary3";
 	static QString ELMT_QUANTITY_AUX3                     = "quantity_auxiliary3";
 	static QString ELMT_UNITY_AUX3                        = "unity_auxiliary3";
@@ -125,6 +129,7 @@ namespace QETInformation
 	static QString ELMT_MANUFACTURER_AUX4                 = "manufacturer_auxiliary4";
 	static QString ELMT_MANUFACTURER_REF_AUX4             = "manufacturer_reference_auxiliary4";
 	static QString ELMT_MACHINE_MANUFACTURER_REF_AUX4     = "machine_manufacturer_reference_auxiliary4";
+	static QString ELMT_EAN_AUX4                          = "ean_auxiliary4";
 	static QString ELMT_SUPPLIER_AUX4                     = "supplier_auxiliary4";
 	static QString ELMT_QUANTITY_AUX4                     = "quantity_auxiliary4";
 	static QString ELMT_UNITY_AUX4                        = "unity_auxiliary4";

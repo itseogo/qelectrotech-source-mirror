@@ -32,6 +32,7 @@ namespace
 	const Field Fields[] = {
 		{"manufacturer_reference", 10},
 		{"machine_manufacturer_reference", 10},
+		{"ean", 10},
 		{"designation", 6},
 		{"description", 4},
 		{"manufacturer", 3},

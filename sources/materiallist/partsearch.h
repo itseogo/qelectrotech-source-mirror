@@ -30,7 +30,7 @@
 	person types them: "contacter 24v schneider". No widget, so it stays
 	testable.
 
-	Every word must match one of the searched fields (references,
+	Every word must match one of the searched fields (references, ean,
 	designation, description, manufacturer, device type, category,
 	supplier), case and accents ignored. A word matches, best first, as a
 	whole word, as the beginning of a word, inside a field (a part number

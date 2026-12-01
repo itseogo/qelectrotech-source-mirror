@@ -22,6 +22,7 @@
 #include "factory/elementfactory.h"
 #include "materiallist/materialentrydialog.h"
 #include "materiallist/materiallist.h"
+#include "materiallist/partsearch.h"
 #include "qetapptest.h"
 #include "qetgraphicsitem/element.h"
 #include "qetinformation.h"
@@ -189,6 +190,7 @@ private slots:
 		const QByteArray xml = saved.readAll();
 		QVERIFY(!xml.contains("unit_price"));
 		QVERIFY(!xml.contains("labour_time"));
+		QVERIFY(!xml.contains("ean"));
 	}
 
 		//The material file carries them like the dimensions: they belong
@@ -291,6 +293,88 @@ private slots:
 		}
 		QVERIFY2(duplicates.isEmpty(), qPrintable(QStringLiteral("column twice: ")
 												  + duplicates.join(QStringLiteral(", "))));
+	}
+
+	void eanInMaterialListAndSearch()
+	{
+		const QString col = QETInformation::ELMT_EAN;
+		QVERIFY(MaterialList::defaultColumns().contains(col));
+		QVERIFY(MaterialList::isArticleBound(col));
+		QVERIFY(!QETInformation::isNumericInfoKey(col));
+		QCOMPARE(QETInformation::elementInfoToVar(col), QStringLiteral("%{ean}"));
+		QVERIFY(!QETInformation::translatedInfoKey(col).isEmpty());
+
+		for (int block = 0; block <= 4; ++block) {
+			QVERIFY(MaterialList::columnsForBlock(block).contains(col));
+			const QString expected_key = block == 0
+					? col
+					: QStringLiteral("ean_auxiliary%1").arg(block);
+			QCOMPARE(MaterialList::elementInfoKey(col, block), expected_key);
+			QVERIFY(QETInformation::elementInfoKeys().contains(expected_key));
+			QVERIFY(QETInformation::elementEditorElementInfoKeys().contains(expected_key));
+			QVERIFY(!QETInformation::translatedInfoKey(expected_key).isEmpty());
+			QCOMPARE(QETInformation::elementInfoToVar(expected_key),
+					 QStringLiteral("%{%1}").arg(expected_key));
+		}
+
+		MaterialRecord rec;
+		rec.setValue(col, QStringLiteral("4011209567890"));
+		QCOMPARE(MaterialList::elementInfoFor(rec, 0).value(col),
+				 QStringLiteral("4011209567890"));
+		QCOMPARE(MaterialList::elementInfoFor(rec, 2).value(QETInformation::ELMT_EAN_AUX2),
+				 QStringLiteral("4011209567890"));
+
+			// Empty EAN clears the field because EAN is article-bound
+		MaterialRecord cleared;
+		cleared.setValue(col, QString());
+		const auto cleared_info = MaterialList::elementInfoFor(cleared, 0);
+		QVERIFY(cleared_info.contains(col));
+		QVERIFY(cleared_info.value(col).isEmpty());
+
+			// Find part search matches by EAN
+		QVERIFY(PartSearch::score(rec, {QStringLiteral("4011209567890")}) > 100);
+	}
+
+	void eanRoundtrip_data()
+	{
+		QTest::addColumn<QString>("file");
+		QTest::newRow("qet") << QStringLiteral("ean.qet");
+		QTest::newRow("qetdb") << QStringLiteral("ean.qetdb");
+	}
+
+	void eanRoundtrip()
+	{
+		QFETCH(QString, file);
+		QETProject project;
+		Diagram *folio = project.addNewDiagram();
+		Element *k1 = symbol(folio, {100, 100});
+		QVERIFY(k1);
+		DiagramContext info = k1->elementInformations();
+		info.addValue(QETInformation::ELMT_LABEL, QStringLiteral("-K1"));
+		info.addValue(QETInformation::ELMT_EAN, QStringLiteral("4011209567890"));
+		info.addValue(QETInformation::ELMT_EAN_AUX1, QStringLiteral("4011209567891"));
+		info.addValue(QETInformation::ELMT_EAN_AUX2, QStringLiteral("4011209567892"));
+		info.addValue(QETInformation::ELMT_EAN_AUX3, QStringLiteral("4011209567893"));
+		info.addValue(QETInformation::ELMT_EAN_AUX4, QStringLiteral("4011209567894"));
+		k1->setElementInformations(info);
+
+		const QString path = m_dir.filePath(file);
+		project.setFilePath(path);
+		QVERIFY(project.write().isOk());
+
+		QETProject reloaded(path);
+		reloaded.dataBase()->updateDB();
+		QString error;
+		QSqlQuery query = reloaded.dataBase()->newQuery(QStringLiteral(
+			"SELECT ean, ean_auxiliary1, ean_auxiliary2, ean_auxiliary3, ean_auxiliary4 "
+			"FROM element_nomenclature_view WHERE label = '-K1'"), &error);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QVERIFY(query.next());
+		QCOMPARE(query.value(0).toString(), QStringLiteral("4011209567890"));
+		QCOMPARE(query.value(1).toString(), QStringLiteral("4011209567891"));
+		QCOMPARE(query.value(2).toString(), QStringLiteral("4011209567892"));
+		QCOMPARE(query.value(3).toString(), QStringLiteral("4011209567893"));
+		QCOMPARE(query.value(4).toString(), QStringLiteral("4011209567894"));
 	}
 };
 

@@ -50,6 +50,7 @@
  * manufacturer_auxiliary1
  * manufacturer_reference_auxiliary1
  * machine_manufacturer_reference_auxiliary1
+ * ean_auxiliary1
  * supplier_auxiliary1
  * quantity_auxiliary1
  * unity_auxiliary1
@@ -59,6 +60,7 @@
  * manufacturer_auxiliary2
  * manufacturer_reference_auxiliary2
  * machine_manufacturer_reference_auxiliary2
+ * ean_auxiliary2
  * supplier_auxiliary2
  * quantity_auxiliary2
  * unity_auxiliary2
@@ -68,6 +70,7 @@
  * manufacturer_auxiliary3
  * manufacturer_reference_auxiliary3
  * machine_manufacturer_reference_auxiliary3
+ * ean_auxiliary3
  * supplier_auxiliary3
  * quantity_auxiliary3
  * unity_auxiliary3
@@ -77,11 +80,13 @@
  * manufacturer_auxiliary4
  * manufacturer_reference_auxiliary4
  * machine_manufacturer_reference_auxiliary4
+ * ean_auxiliary4
  * supplier_auxiliary4
  * quantity_auxiliary4
  * unity_auxiliary4
  * 
  * machine_manufacturer_reference -> reference of the machine manufacturer
+ * ean                            -> EAN/GTIN barcode of the article
  * supplier                       -> the supplier of the element
  * function                       -> the function of element
  * location                       -> the location assigned to the element

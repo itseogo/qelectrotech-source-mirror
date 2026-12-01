@@ -168,6 +168,7 @@ QStringList QETInformation::elementInfoKeys()
 						 ELMT_CURRENT_RATING,
 						 ELMT_NOTES,
 						 ELMT_MACHINE_MANUFACTURER_REF,
+						 ELMT_EAN,
 						 ELMT_SUPPLIER,
 						 ELMT_QUANTITY,
 						 ELMT_UNITY,
@@ -182,6 +183,7 @@ QStringList QETInformation::elementInfoKeys()
 						 ELMT_MANUFACTURER_AUX1,
 						 ELMT_MANUFACTURER_REF_AUX1,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX1,
+						 ELMT_EAN_AUX1,
 						 ELMT_SUPPLIER_AUX1,
 						 ELMT_QUANTITY_AUX1,
 						 ELMT_UNITY_AUX1,
@@ -191,6 +193,7 @@ QStringList QETInformation::elementInfoKeys()
 						 ELMT_MANUFACTURER_AUX2,
 						 ELMT_MANUFACTURER_REF_AUX2,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX2,
+						 ELMT_EAN_AUX2,
 						 ELMT_SUPPLIER_AUX2,
 						 ELMT_QUANTITY_AUX2,
 						 ELMT_UNITY_AUX2,
@@ -200,6 +203,7 @@ QStringList QETInformation::elementInfoKeys()
 						 ELMT_MANUFACTURER_AUX3,
 						 ELMT_MANUFACTURER_REF_AUX3,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX3,
+						 ELMT_EAN_AUX3,
 						 ELMT_SUPPLIER_AUX3,
 						 ELMT_QUANTITY_AUX3,
 						 ELMT_UNITY_AUX3,
@@ -209,6 +213,7 @@ QStringList QETInformation::elementInfoKeys()
 						 ELMT_MANUFACTURER_AUX4,
 						 ELMT_MANUFACTURER_REF_AUX4,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX4,
+						 ELMT_EAN_AUX4,
 						 ELMT_SUPPLIER_AUX4,
 						 ELMT_QUANTITY_AUX4,
 						 ELMT_UNITY_AUX4,
@@ -446,6 +451,7 @@ QString QETInformation::translatedInfoKey(const QString &info)
 	else if (info == ELMT_MANUFACTURER)                return QObject::tr("Manufacturer");
 	else if (info == ELMT_MANUFACTURER_REF)            return QObject::tr("Order number");
 	else if (info == ELMT_MACHINE_MANUFACTURER_REF)    return QObject::tr("Internal number");
+	else if (info == ELMT_EAN)                         return QObject::tr("EAN");
 	else if (info == ELMT_SUPPLIER)                    return QObject::tr("Supplier");
 	else if (info == ELMT_QUANTITY)                    return QObject::tr("Quantity");
 	else if (info == ELMT_UNITY)                       return QObject::tr("Unity");
@@ -470,6 +476,7 @@ QString QETInformation::translatedInfoKey(const QString &info)
 	else if (info == ELMT_MANUFACTURER_AUX1)                return QObject::tr("Manufacturer of auxiliary 1");
 	else if (info == ELMT_MANUFACTURER_REF_AUX1)            return QObject::tr("Order number auxiliary 1");
 	else if (info == ELMT_MACHINE_MANUFACTURER_REF_AUX1)    return QObject::tr("Internal number of auxiliary 1");
+	else if (info == ELMT_EAN_AUX1)                         return QObject::tr("EAN of auxiliary 1");
 	else if (info == ELMT_SUPPLIER_AUX1)                    return QObject::tr("supplier of auxiliary 1");
 	else if (info == ELMT_QUANTITY_AUX1)                    return QObject::tr("Quantity of auxiliary 1");
 	else if (info == ELMT_UNITY_AUX1)                       return QObject::tr("Unity of auxiliary 1");
@@ -479,6 +486,7 @@ QString QETInformation::translatedInfoKey(const QString &info)
 	else if (info == ELMT_MANUFACTURER_AUX2)                return QObject::tr("Manufacturer of auxiliary 2");
 	else if (info == ELMT_MANUFACTURER_REF_AUX2)            return QObject::tr("Order number auxiliary 2");
 	else if (info == ELMT_MACHINE_MANUFACTURER_REF_AUX2)    return QObject::tr("Internal number of auxiliary 2");
+	else if (info == ELMT_EAN_AUX2)                         return QObject::tr("EAN of auxiliary 2");
 	else if (info == ELMT_SUPPLIER_AUX2)                    return QObject::tr("supplier of auxiliary 2");
 	else if (info == ELMT_QUANTITY_AUX2)                    return QObject::tr("Quantity of auxiliary 2");
 	else if (info == ELMT_UNITY_AUX2)                       return QObject::tr("Unity of auxiliary 2");
@@ -488,6 +496,7 @@ QString QETInformation::translatedInfoKey(const QString &info)
 	else if (info == ELMT_MANUFACTURER_AUX3)                return QObject::tr("Manufacturer of auxiliary 3");
 	else if (info == ELMT_MANUFACTURER_REF_AUX3)            return QObject::tr("Order number auxiliary 3");
 	else if (info == ELMT_MACHINE_MANUFACTURER_REF_AUX3)    return QObject::tr("Internal number of auxiliary 3");
+	else if (info == ELMT_EAN_AUX3)                         return QObject::tr("EAN of auxiliary 3");
 	else if (info == ELMT_SUPPLIER_AUX3)                    return QObject::tr("supplier of auxiliary 3");
 	else if (info == ELMT_QUANTITY_AUX3)                    return QObject::tr("Quantity of auxiliary 3");
 	else if (info == ELMT_UNITY_AUX3)                       return QObject::tr("Unity of auxiliary 3");
@@ -497,6 +506,7 @@ QString QETInformation::translatedInfoKey(const QString &info)
 	else if (info == ELMT_MANUFACTURER_AUX4)                return QObject::tr("Manufacturer of auxiliary 4");
 	else if (info == ELMT_MANUFACTURER_REF_AUX4)            return QObject::tr("Order number auxiliary 4");
 	else if (info == ELMT_MACHINE_MANUFACTURER_REF_AUX4)    return QObject::tr("Internal number of auxiliary 4");
+	else if (info == ELMT_EAN_AUX4)                         return QObject::tr("EAN of auxiliary 4");
 	else if (info == ELMT_SUPPLIER_AUX4)                    return QObject::tr("supplier of auxiliary 4");
 	else if (info == ELMT_QUANTITY_AUX4)                    return QObject::tr("Quantity of auxiliary 4");
 	else if (info == ELMT_UNITY_AUX4)                       return QObject::tr("Unity of auxiliary 4");
@@ -586,6 +596,7 @@ QStringList QETInformation::elementEditorElementInfoKeys()
 						 ELMT_CURRENT_RATING,
 						 ELMT_NOTES,
 						 ELMT_MACHINE_MANUFACTURER_REF,
+						 ELMT_EAN,
 						 ELMT_SUPPLIER,
 						 ELMT_QUANTITY,
 						 ELMT_UNITY,
@@ -600,6 +611,7 @@ QStringList QETInformation::elementEditorElementInfoKeys()
 						 ELMT_MANUFACTURER_AUX1,
 						 ELMT_MANUFACTURER_REF_AUX1,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX1,
+						 ELMT_EAN_AUX1,
 						 ELMT_SUPPLIER_AUX1,
 						 ELMT_QUANTITY_AUX1,
 						 ELMT_UNITY_AUX1,
@@ -609,6 +621,7 @@ QStringList QETInformation::elementEditorElementInfoKeys()
 						 ELMT_MANUFACTURER_AUX2,
 						 ELMT_MANUFACTURER_REF_AUX2,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX2,
+						 ELMT_EAN_AUX2,
 						 ELMT_SUPPLIER_AUX2,
 						 ELMT_QUANTITY_AUX2,
 						 ELMT_UNITY_AUX2,
@@ -618,6 +631,7 @@ QStringList QETInformation::elementEditorElementInfoKeys()
 						 ELMT_MANUFACTURER_AUX3,
 						 ELMT_MANUFACTURER_REF_AUX3,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX3,
+						 ELMT_EAN_AUX3,
 						 ELMT_SUPPLIER_AUX3,
 						 ELMT_QUANTITY_AUX3,
 						 ELMT_UNITY_AUX3,
@@ -627,6 +641,7 @@ QStringList QETInformation::elementEditorElementInfoKeys()
 						 ELMT_MANUFACTURER_AUX4,
 						 ELMT_MANUFACTURER_REF_AUX4,
 						 ELMT_MACHINE_MANUFACTURER_REF_AUX4,
+						 ELMT_EAN_AUX4,
 						 ELMT_SUPPLIER_AUX4,
 						 ELMT_QUANTITY_AUX4,
 						 ELMT_UNITY_AUX4 };
