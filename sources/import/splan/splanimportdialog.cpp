@@ -46,27 +46,49 @@ namespace {
 	using Kind = SplanImportDialog::Kind;
 
 	/// the settings of each import apart: "splanimport/dir",
-	/// "wscadimport/dir" ...
+	/// "wscadimport/dir", "pdfimport/dir" ...
 	QString key(Kind kind, const char *name)
 	{
-		return QStringLiteral("%1/%2").arg(
-					kind == Kind::Wscad
-					? QStringLiteral("wscadimport")
-					: QStringLiteral("splanimport"),
-					QLatin1String(name));
+		const QString prefix = kind == Kind::Wscad
+				? QStringLiteral("wscadimport")
+				: kind == Kind::Pdf
+				? QStringLiteral("pdfimport")
+				: QStringLiteral("splanimport");
+		return QStringLiteral("%1/%2").arg(prefix, QLatin1String(name));
 	}
 
 	QString scriptName(Kind kind)
 	{
-		return kind == Kind::Wscad ? QStringLiteral("wscad_to_qet.py")
-					   : QStringLiteral("splan_to_qet.py");
+		if (kind == Kind::Wscad) return QStringLiteral("wscad_to_qet.py");
+		if (kind == Kind::Pdf) return QStringLiteral("pdf_to_qet.py");
+		return QStringLiteral("splan_to_qet.py");
 	}
 
 	/// the folder of the program, installed and in tools/
 	QString scriptFolder(Kind kind)
 	{
-		return kind == Kind::Wscad ? QStringLiteral("wscad_import")
-					   : QStringLiteral("splan_import");
+		if (kind == Kind::Wscad) return QStringLiteral("wscad_import");
+		if (kind == Kind::Pdf) return QStringLiteral("pdf_import");
+		return QStringLiteral("splan_import");
+	}
+
+	/// Company and user element collections configured in QET settings
+	/// (passed to pdf_to_qet.py via --elements so existing symbols are
+	/// matched before creating project-only elements).
+	QStringList configuredExtraElements()
+	{
+		QStringList out;
+		const QString common = QDir::cleanPath(QETApp::commonElementsDir());
+		const QStringList candidates{
+			QETApp::companyElementsDir(),
+			QETApp::customElementsDir()};
+		for (const QString &raw : candidates) {
+			if (raw.isEmpty()) continue;
+			const QString clean = QDir::cleanPath(raw);
+			if (clean == common || out.contains(clean)) continue;
+			if (QFileInfo(clean).isDir()) out << clean;
+		}
+		return out;
 	}
 
 	QString safeName(QString name)
@@ -95,7 +117,9 @@ namespace {
 			{QStringLiteral("QET_CUSTOM_ELEMENTS_DIR"),
 			 QETApp::customElementsDir()},
 			{QStringLiteral("QET_COMPANY_ELEMENTS_DIR"),
-			 QETApp::companyElementsDir()}};
+			 QETApp::companyElementsDir()},
+			{QStringLiteral("QET_COMMON_TBT_DIR"),
+			 QETApp::commonTitleBlockTemplatesDir()}};
 		for (const auto &c : collections) {
 			if (!c.second.isEmpty())
 				env.insert(c.first,
@@ -130,7 +154,9 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 	m_kind(kind)
 {
 	const bool wscad = m_kind == Kind::Wscad;
+	const bool pdf_kind = m_kind == Kind::Pdf;
 	setWindowTitle(wscad ? tr("Import a WSCAD project")
+			     : pdf_kind ? tr("Import a PDF schematic")
 			     : tr("Import an sPlan schematic"));
 	setAcceptDrops(true);
 	resize(760, 560);
@@ -148,6 +174,15 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 			     "connection lists (CSV) and "
 			     "<name>_open_questions.txt are written next to the "
 			     "project.")
+			: pdf_kind
+			? tr("Reads a vector PDF exported or printed by "
+			     "QElectroTech and turns it back into an editable "
+			     "QElectroTech project (.qet): folios, frames, title "
+			     "blocks, elements (checked against the configured "
+			     "common, company and user element collections), "
+			     "conductors and folio report links. Unresolved "
+			     "points are listed in <name>_open_questions.txt "
+			     "next to the project.")
 			: tr("Reads an sPlan 8 schematic (.spl8) and draws it "
 			     "anew as a QElectroTech project: the same devices "
 			     "and connections on the grid, with cross references "
@@ -163,6 +198,7 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 		*script_button = nullptr, *python_button = nullptr;
 	m_source = pathRow(this, form,
 			   wscad ? tr("WSCAD project folder:")
+				 : pdf_kind ? tr("PDF schematic (.pdf):")
 				 : tr("sPlan schematic (.spl8):"),
 			   &source_button);
 	m_target = pathRow(this, form, tr("Save as:"), &target_button);
@@ -172,7 +208,10 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 				    : tr("Also write a PDF and a comparison with "
 					 "the original"), this);
 	m_pdf->setChecked(settings.value(key(m_kind, "pdf"), false).toBool());
-	form->addRow(QString(), m_pdf);
+	if (!pdf_kind)
+		form->addRow(QString(), m_pdf);
+	else
+		m_pdf->setVisible(false);
 		// the elements the import makes live in the project; in the user
 		// collection only when asked for
 	m_collection = new QCheckBox(
@@ -182,13 +221,17 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 				   "user collection"), this);
 	m_collection->setChecked(
 			settings.value(key(m_kind, "keep_elements"), false).toBool());
-	form->addRow(QString(), m_collection);
-	auto *collection_note = new QLabel(
-			tr("Elements built from third-party symbols must not be "
-			   "published or redistributed unless their source allows "
-			   "it."), this);
-	collection_note->setWordWrap(true);
-	form->addRow(QString(), collection_note);
+	if (!pdf_kind) {
+		form->addRow(QString(), m_collection);
+		auto *collection_note = new QLabel(
+				tr("Elements built from third-party symbols must not be "
+				   "published or redistributed unless their source allows "
+				   "it."), this);
+		collection_note->setWordWrap(true);
+		form->addRow(QString(), collection_note);
+	} else {
+		m_collection->setVisible(false);
+	}
 
 	m_script = pathRow(this, form, tr("Import program:"), &script_button);
 	m_script->setText(QDir::toNativeSeparators(
@@ -274,6 +317,7 @@ QString SplanImportDialog::findScript(const QString &application_dir,
 	QStringList candidates;
 	const QString env = qEnvironmentVariable(
 				kind == Kind::Wscad ? "QET_WSCAD_IMPORT"
+				: kind == Kind::Pdf ? "QET_PDF_IMPORT"
 						    : "QET_SPLAN_IMPORT").trimmed();
 	if (!env.isEmpty()) candidates << env;
 	const QString chosen = QSettings().value(key(kind, "script")).toString();
@@ -337,13 +381,22 @@ QStringList SplanImportDialog::arguments(const QString &script,
 					 const QString &target,
 					 bool pdf,
 					 Kind kind,
-					 bool collection)
+					 bool collection,
+					 const QStringList &extra_elements)
 {
 	const QString from = kind == Kind::Wscad ? wscadProjectFolder(source)
 						 : source;
 	QStringList args{QStringLiteral("-u"), QDir::toNativeSeparators(script),
 			 QDir::toNativeSeparators(from.isEmpty() ? source : from),
 			 QDir::toNativeSeparators(target)};
+	if (kind == Kind::Pdf) {
+		for (const QString &dir : extra_elements) {
+			if (!dir.isEmpty())
+				args << QStringLiteral("--elements")
+				     << QDir::toNativeSeparators(dir);
+		}
+		return args;
+	}
 	if (pdf && kind == Kind::Wscad) {
 		args << QStringLiteral("--pdf");
 	} else if (pdf) {
@@ -376,14 +429,23 @@ QString SplanImportDialog::progressText(const QString &line, int *percent,
 				       Kind kind)
 {
 	static const QRegularExpression progress(
-				QStringLiteral("^PROGRESS (\\d+) (\\w+)\\s*$"));
+				QStringLiteral("^PROGRESS (\\d+) (.+?)\\s*$"));
 	const auto m = progress.match(line);
 	if (!m.hasMatch()) return QString();
 	if (percent) *percent = qBound(0, m.captured(1).toInt(), 100);
-	const QString step = m.captured(2);
+	const QString step = m.captured(2).trimmed();
 	if (step == QLatin1String("read"))
 		return kind == Kind::Wscad ? tr("Reading the WSCAD project")
-					   : tr("Reading the sPlan schematic");
+			: kind == Kind::Pdf ? tr("Reading the PDF schematic")
+					    : tr("Reading the sPlan schematic");
+	if (step == QLatin1String("index"))
+		return tr("Loading element collections");
+	if (step.startsWith(QLatin1String("index (")))
+		return tr("Indexing element collections (first run: a minute or two)");
+	if (step == QLatin1String("folios"))
+		return tr("Analysing folios");
+	if (step.startsWith(QLatin1String("folio ")))
+		return tr("Analysing folio %1").arg(step.mid(6));
 	if (step == QLatin1String("pages"))
 		return tr("Reading the schematic pages and their symbols");
 	if (step == QLatin1String("references"))
@@ -419,6 +481,14 @@ bool SplanImportDialog::chooseSource()
 					dir);
 		if (folder.isEmpty()) return false;
 		setSource(folder);
+		return true;
+	}
+	if (m_kind == Kind::Pdf) {
+		const QString path = QFileDialog::getOpenFileName(
+					this, tr("Import a PDF schematic"), dir,
+					tr("PDF files (*.pdf);;All files (*)"));
+		if (path.isEmpty()) return false;
+		setSource(path);
 		return true;
 	}
 	const QString path = QFileDialog::getOpenFileName(
@@ -486,10 +556,14 @@ void SplanImportDialog::updateButtons()
 	if (source.isEmpty())
 		missing = m_kind == Kind::Wscad
 				? tr("Choose the WSCAD project folder.")
+				: m_kind == Kind::Pdf
+				? tr("Choose the PDF schematic (.pdf).")
 				: tr("Choose the sPlan schematic (.spl8).");
 	else if (m_kind == Kind::Wscad && wscadProjectFolder(source).isEmpty())
 		missing = tr("%1 is not a WSCAD project folder "
 			     "(Database/WSCAD6.db is missing).").arg(source);
+	else if (m_kind == Kind::Pdf && !QFileInfo(source).isFile())
+		missing = tr("The PDF file %1 does not exist.").arg(source);
 	else if (m_kind == Kind::Splan && !QFileInfo(source).isFile())
 		missing = tr("The sPlan schematic %1 does not exist.").arg(source);
 	else if (m_target->text().trimmed().isEmpty())
@@ -702,9 +776,12 @@ void SplanImportDialog::start()
 		updateButtons();
 		m_status->setText(tr("The import did not start."));
 	});
-	const QStringList args = arguments(script, source, target,
-					   m_pdf->isChecked(), m_kind,
-					   m_collection->isChecked());
+	const QStringList args = arguments(
+				script, source, target,
+				m_pdf->isChecked(), m_kind,
+				m_collection->isChecked(),
+				m_kind == Kind::Pdf ? configuredExtraElements()
+						    : QStringList{});
 	m_log->appendPlainText(QStringLiteral("> %1 %2").arg(
 				       QDir::toNativeSeparators(python),
 				       args.join(QLatin1Char(' '))));
@@ -796,6 +873,8 @@ void SplanImportDialog::dragEnterEvent(QDragEnterEvent *event)
 	const QString path = urls.first().toLocalFile();
 	if (m_kind == Kind::Wscad
 		? !wscadProjectFolder(path).isEmpty()
+		: m_kind == Kind::Pdf
+		? path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)
 		: path.endsWith(QStringLiteral(".spl8"), Qt::CaseInsensitive))
 		event->acceptProposedAction();
 }

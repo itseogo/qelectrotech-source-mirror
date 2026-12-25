@@ -2878,6 +2878,23 @@ void QETDiagramEditor::setUpMenu()
 			m_element_collection_widget->reload();
 		openAndAddProject(dialog.resultPath());
 	});
+		//A QElectroTech vector PDF converted back into an editable project
+	QAction *import_pdf_schematic = menu_fichier->addAction(
+		QET::Icons::DocumentOpen, tr("Import PDF schematic (.pdf)…"));
+	import_pdf_schematic->setObjectName(QStringLiteral("import_pdf_schematic"));
+	import_pdf_schematic->setStatusTip(tr("Reads a QElectroTech vector PDF "
+					      "and turns it back into an "
+					      "editable QElectroTech project"));
+	connect(import_pdf_schematic, &QAction::triggered, this, [this]() {
+		SplanImportDialog dialog(this, SplanImportDialog::Kind::Pdf);
+		QTimer::singleShot(0, &dialog, [&dialog]() {
+			dialog.chooseSource();
+		});
+		if (dialog.exec() != QDialog::Accepted
+			|| dialog.resultPath().isEmpty())
+			return;
+		openAndAddProject(dialog.resultPath());
+	});
 #endif
 	menu_fichier -> addSeparator();
 	//menu_fichier -> addAction(import_diagram);
