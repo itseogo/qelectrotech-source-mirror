@@ -423,13 +423,46 @@ def read_cells(template, d):
     return sure, unsure, odd
 
 
-def read_labels(templates_, texts):
-    """({variable: value} read for sure, [(variable, string)] unsure)
-    from @p texts (strings) of a title block no template fits: a string
-    "label: value" whose label, in the templates of the collection,
-    names a cell holding one variable; the variable most of them give
-    that label (see-technical labels %{document-n} "Author"), unsure
-    when none has the most."""
+# Additional multilingual label aliases (German, English, French) for
+# custom title blocks not matching a collection template.
+EXTRA_LABELS = {
+    "author": "author", "autor": "author", "ersteller": "author",
+    "bearbeiter": "author", "gezeichnet": "author", "zeichner": "author",
+    "auteur": "author", "dessinateur": "author", "drawn by": "author",
+    "created by": "author",
+    "title": "title", "titel": "title", "bezeichnung": "title",
+    "blattname": "title", "blattbezeichnung": "title", "planteil": "title",
+    "titre": "title", "folio title": "title", "sheet title": "title",
+    "file": "filename", "filename": "filename", "datei": "filename",
+    "dateiname": "filename", "fichier": "filename",
+    "plant": "plant", "anlage": "plant", "projekt": "plant",
+    "project": "plant", "installation": "plant", "bauvorhaben": "plant",
+    "loc": "locmach", "location": "locmach", "ort": "locmach",
+    "einbauort": "locmach", "localisation": "locmach",
+    "rev": "indexrev", "revision": "indexrev", "index": "indexrev",
+    "änderungsindex": "indexrev", "stand": "indexrev", "indice": "indexrev",
+    "folio": "folio", "blatt": "folio", "seite": "folio",
+    "page": "folio", "sheet": "folio",
+    "date": "date", "datum": "date", "erstell datum": "date",
+    "erstelldatum": "date", "änderungsdatum": "date", "änderung datum": "date",
+}
+
+SPACE_PREFIX_LABELS = {
+    "datei": "filename", "file": "filename", "fichier": "filename",
+}
+
+_DATE_OR_NAV = re.compile(
+    r"^(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d+\s*/\s*\d+|\d+|"
+    r"(nächstes|vorheriges|next|previous|gesamt|total|blatt|seite|folio|page)\b.*)$",
+    re.I,
+)
+
+
+def _norm(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _label_votes(templates_):
     votes = {}
     for t in templates_:
         for c in t.cells:
@@ -439,22 +472,181 @@ def read_labels(templates_, texts):
                     for lab in set(x.lower() for x in c.labels):
                         votes.setdefault(lab, {}).setdefault(names[0], 0)
                         votes[lab][names[0]] += 1
-    sure, unsure = {}, []
-    for s in texts:
-        if len(s) > MAX_CELL_TEXT:
-            continue
-        head, colon, value = s.partition(":")
-        count = votes.get(head.strip().lower()) if colon else None
-        value = value.strip()
-        if not count or not value:
-            continue
+    return votes
+
+
+def _resolve_label(label, votes):
+    key = _norm(label).rstrip(":").strip().lower()
+    count = votes.get(key)
+    if count:
         ranked = sorted(count.items(), key=lambda kv: -kv[1])
         if len(ranked) > 1 and ranked[0][1] * 2 <= sum(count.values()):
-            unsure.extend((n, value) for n, _ in ranked)
+            return None, [n for n, _ in ranked]
+        return ranked[0][0], []
+    if key in EXTRA_LABELS:
+        return EXTRA_LABELS[key], []
+    return None, []
+
+
+def read_labels(templates_, texts):
+    """({variable: value} read for sure, [(variable, string)] unsure)
+    from @p texts (strings) of a title block no template fits: a string
+    "label: value" whose label, in the templates of the collection (or
+    common multilingual aliases), names a field."""
+    votes = _label_votes(templates_)
+    sure, unsure = {}, []
+    for raw in texts:
+        s = _norm(raw)
+        if not s or len(s) > MAX_CELL_TEXT:
             continue
-        n = ranked[0][0]
-        if n in sure and sure[n] != value:
-            unsure.append((n, value))
+        head, colon, value = s.partition(":")
+        field, ambiguous = (None, [])
+        if colon:
+            value = value.strip()
+            if value:
+                field, ambiguous = _resolve_label(head, votes)
+        if not field and not ambiguous:
+            parts = s.split(" ", 1)
+            if len(parts) == 2 and parts[0].lower() in SPACE_PREFIX_LABELS and parts[1].strip():
+                field = SPACE_PREFIX_LABELS[parts[0].lower()]
+                value = parts[1].strip()
+        if ambiguous:
+            unsure.extend((n, value) for n in ambiguous)
+            continue
+        if not field or not value:
+            continue
+        if field in sure and sure[field] != value:
+            unsure.append((field, value))
         else:
-            sure[n] = value
+            sure[field] = value
     return sure, unsure
+
+
+def read_custom_cells(templates_, d):
+    """Read fields from a Drawn custom title block @p d using both
+    inline labels (read_labels) and adjacent label-cell -> value-cell
+    pairs. Returns (sure, unsure, unexplained_cells) where
+    unexplained_cells maps relative cell key (rx, ry, rw, rh) -> (text, area)."""
+    votes = _label_votes(templates_)
+    cells = []
+    used_texts = set()
+    for r in sorted(d.rects, key=lambda r: (round(r[1], 1), round(r[0], 1))):
+        rx, ry, rw, rh = r
+        parts = []
+        for idx, (x, y, s) in enumerate(d.texts):
+            if idx in used_texts:
+                continue
+            if rx - 1 <= x <= rx + rw + 1 and ry - 1 <= y <= ry + rh + 1:
+                parts.append(s)
+                used_texts.add(idx)
+        text = _norm(" ".join(parts))
+        if text:
+            cells.append((r, text))
+    # Fallback: if no cell rectangles captured texts, just run read_labels
+    if not cells:
+        sure, unsure = read_labels(templates_, [s for _, _, s in d.texts])
+        return sure, unsure, {}
+
+    sure, unsure = {}, []
+    explained = set()
+
+    def record(field, val):
+        if field in sure and sure[field] != val:
+            unsure.append((field, val))
+        elif val:
+            sure[field] = val
+
+    # 1. Inline label: value or space-prefix labels inside a single cell
+    for i, (_, text) in enumerate(cells):
+        s_one, u_one = read_labels(templates_, [text])
+        if s_one or u_one:
+            explained.add(i)
+            for k, v in s_one.items():
+                record(k, v)
+            unsure.extend(u_one)
+
+    # 2. Adjacent label-only cell -> value cell (right neighbour, else below)
+    for i, ((rx, ry, rw, rh), text) in enumerate(cells):
+        if i in explained:
+            continue
+        field, ambiguous = _resolve_label(text, votes)
+        if not field or ambiguous:
+            continue
+        # Right neighbour in the same row band
+        best_j, best_dist = None, None
+        for j, ((nx, ny, nw, nh), ntext) in enumerate(cells):
+            if j == i or j in explained:
+                continue
+            nf, _ = _resolve_label(ntext, votes)
+            if nf:
+                continue
+            if field not in ("date", "folio") and (_DATE_OR_NAV.match(ntext) or ":" in ntext):
+                continue
+            same_row = abs((ry + rh / 2) - (ny + nh / 2)) <= max(rh, nh) * 0.45
+            if same_row and nx >= rx + rw - 2:
+                dist = nx - (rx + rw)
+                if dist <= max(rw, nw) * 1.5 and (best_dist is None or dist < best_dist):
+                    best_j, best_dist = j, dist
+        # Else neighbour directly below in the same column band
+        if best_j is None:
+            for j, ((nx, ny, nw, nh), ntext) in enumerate(cells):
+                if j == i or j in explained:
+                    continue
+                nf, _ = _resolve_label(ntext, votes)
+                if nf:
+                    continue
+                same_col = abs((rx + rw / 2) - (nx + nw / 2)) <= max(rw, nw) * 0.45
+                if same_col and ny >= ry + rh - 2:
+                    dist = ny - (ry + rh)
+                    if dist <= max(rh, nh) * 1.5 and (best_dist is None or dist < best_dist):
+                        best_j, best_dist = j, dist
+        if best_j is not None:
+            explained.add(i)
+            explained.add(best_j)
+            val = cells[best_j][1]
+            if len(val) <= MAX_CELL_TEXT:
+                record(field, val)
+
+    # 3. Unexplained cells in normalized coordinates (for cross-folio title inference)
+    unexplained = {}
+    if d.width > 0 and d.height > 0:
+        for i, ((rx, ry, rw, rh), text) in enumerate(cells):
+            if i in explained or len(text) > MAX_CELL_TEXT:
+                continue
+            key = (round(rx / d.width, 1), round(ry / d.height, 1),
+                   round(rw / d.width, 1), round(rh / d.height, 1))
+            area = (rw / d.width) * (rh / d.height)
+            unexplained[key] = (text, area)
+    return sure, unsure, unexplained
+
+
+def infer_custom_titles(custom_blocks):
+    """Given {folio: unexplained_cells} from read_custom_cells() across
+    all folios that had a custom title block with no explicit title field,
+    find the cell position(s) whose text varies across folios (the folio
+    title) and return {folio: title}."""
+    if len(custom_blocks) < 2:
+        return {}
+    by_key = {}
+    for folio, cells in custom_blocks.items():
+        for key, (text, area) in cells.items():
+            if not text or _DATE_OR_NAV.match(text):
+                continue
+            by_key.setdefault(key, []).append((folio, text, area))
+    candidates = []
+    for key, entries in by_key.items():
+        distinct = {t for _, t, _ in entries}
+        if len(distinct) < 2:
+            continue
+        avg_area = sum(a for _, _, a in entries) / len(entries)
+        if avg_area < 0.08:
+            continue
+        score = (len(entries), round(avg_area, 3), len(distinct))
+        candidates.append((score, entries))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    titles = {}
+    for _, entries in candidates:
+        for folio, text, _ in entries:
+            if folio not in titles:
+                titles[folio] = text
+    return titles

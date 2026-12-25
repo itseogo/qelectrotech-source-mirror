@@ -222,5 +222,69 @@ class FixtureTest(unittest.TestCase):
         del F
 
 
+class CustomTitleBlockAndReportsTest(unittest.TestCase):
+    def test_german_custom_titleblock_cells_and_inferred_titles(self):
+        rects = {
+            (0.0, 0.0, 60.0, 20.0),
+            (60.0, 0.0, 60.0, 20.0),
+            (400.0, 20.0, 400.0, 30.0),
+            (400.0, 50.0, 400.0, 10.0),
+            (1000.0, 20.0, 100.0, 20.0),
+        }
+        d1 = TB.Drawn(1100.0, 60.0, rects, [
+            (30.0, 10.0, "\tERSTELLER"),
+            (90.0, 10.0, "\tckehl"),
+            (600.0, 35.0, "\tDeckblatt"),
+            (600.0, 55.0, "\tDatei\tS:/06_CAD/proj.qet"),
+            (1050.0, 30.0, "\tBlatt:\t1"),
+        ])
+        d2 = TB.Drawn(1100.0, 60.0, rects, [
+            (30.0, 10.0, "\tERSTELLER"),
+            (90.0, 10.0, "\tckehl"),
+            (600.0, 35.0, "\tInhaltsverzeichnis"),
+            (600.0, 55.0, "\tDatei\tS:/06_CAD/proj.qet"),
+            (1050.0, 30.0, "\tBlatt:\t2"),
+        ])
+        s1, _, u1 = TB.read_custom_cells([], d1)
+        s2, _, u2 = TB.read_custom_cells([], d2)
+        self.assertEqual(s1["author"], "ckehl")
+        self.assertEqual(s1["folio"], "1")
+        self.assertEqual(s1["filename"], "S:/06_CAD/proj.qet")
+        titles = TB.infer_custom_titles({0: u1, 1: u2})
+        self.assertEqual(titles, {0: "Deckblatt", 1: "Inhaltsverzeichnis"})
+
+    def test_link_folio_reports_coord_and_chain(self):
+        import pdf_to_qet as P
+        plan = P.ImportPlan("t")
+        plan.reports = [
+            P.FolioReport(0, "$f0_e1", "next_report", 700, 600, 2, 1, ["2-3", "/L1_NH"]),
+            P.FolioReport(1, "$f1_e1", "previous_report", 120, 600, 3, 1, ["1-2", "/L1_NH"]),
+            P.FolioReport(1, "$f1_e2", "next_report", 540, 500, 5, 1, ["L2_Netz/"]),
+            P.FolioReport(2, "$f2_e1", "previous_report", 120, 500, 1, 1, ["/L2_Netz"]),
+        ]
+        P.link_folio_reports(plan)
+        links = [o for o in plan.ops if o["op"] == "link_elements"]
+        self.assertEqual(len(links), 2)
+        self.assertEqual(plan.counts["links"], 2)
+        self.assertEqual((links[0]["folio"], links[0]["element"], links[0]["to_folio"], links[0]["to"]),
+                         (0, "$f0_e1", 1, "$f1_e1"))
+        self.assertEqual((links[1]["folio"], links[1]["element"], links[1]["to_folio"], links[1]["to"]),
+                         (1, "$f1_e2", 2, "$f2_e1"))
+
+    def test_border_clamps_columns_over_99(self):
+        import types
+        import pdf_to_qet as P
+        import symbol_index as SI
+        plan = P.ImportPlan("t")
+        b = P.FolioBuilder(plan, 0, SI.SymbolIndex.build([]), ())
+        fr = types.SimpleNamespace(cols=112, colsize=60.0, rows=53, rowsize=80.0,
+                                   col_header_height=20, row_header_width=0,
+                                   titleblock_edge="bottom", notes=[])
+        b.border(fr)
+        border = {o["property"]: o["value"] for o in plan.ops if o["op"] == "set_folio_border"}
+        self.assertEqual(border["columns"], "99")
+        self.assertEqual(border["column-width"], "68")
+
+
 if __name__ == "__main__":
     unittest.main()
