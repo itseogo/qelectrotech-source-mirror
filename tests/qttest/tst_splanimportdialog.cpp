@@ -204,6 +204,34 @@ class TestSplanImportDialog : public QObject
 						QStringLiteral("import_splan"));
 			QVERIFY(a);
 			QVERIFY(a->text().contains(QStringLiteral("sPlan")));
+			QAction *pdf = e->findChild<QAction *>(
+						QStringLiteral("import_pdf_schematic"));
+			QVERIFY(pdf);
+			QVERIFY(pdf->text().contains(QStringLiteral("PDF")));
+		}
+
+		void pdfKindArgumentsAndProgress()
+		{
+			using D = SplanImportDialog;
+			const QStringList args = D::arguments(
+						QStringLiteral("C:/t/pdf_to_qet.py"),
+						QStringLiteral("C:/p/plan.pdf"),
+						QStringLiteral("C:/p/QET/plan.qet"),
+						true, D::Kind::Pdf, true,
+						{QStringLiteral("C:/company"),
+						 QStringLiteral("C:/custom")});
+			QVERIFY(!args.contains(QStringLiteral("--pdf")));
+			QVERIFY(!args.contains(QStringLiteral("--collection")));
+			QCOMPARE(args.count(QStringLiteral("--elements")), 2);
+			int percent = 0;
+			QCOMPARE(D::progressText(QStringLiteral("PROGRESS 42 folio 3"),
+						 &percent, D::Kind::Pdf),
+				 QStringLiteral("Analysing folio 3"));
+			QCOMPARE(percent, 42);
+			QVERIFY(!D::progressText(
+					QStringLiteral("PROGRESS 10 index (first run: a minute or two)"),
+					&percent, D::Kind::Pdf).isEmpty());
+			QCOMPARE(percent, 10);
 		}
 };
 

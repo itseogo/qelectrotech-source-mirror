@@ -52,7 +52,7 @@ class SplanImportDialog : public QDialog
 
 	public:
 		/// what is imported
-		enum class Kind { Splan, Wscad };
+		enum class Kind { Splan, Wscad, Pdf };
 
 		explicit SplanImportDialog(QWidget *parent = nullptr,
 					   Kind kind = Kind::Splan);
@@ -84,7 +84,8 @@ class SplanImportDialog : public QDialog
 					     const QString &target,
 					     bool pdf,
 					     Kind kind = Kind::Splan,
-					     bool collection = false);
+					     bool collection = false,
+					     const QStringList &extra_elements = {});
 		/// the path after "done: " in the program's output, or empty
 		static QString resultFromOutput(const QString &output);
 		/// the text for a progress line "PROGRESS <percent> <step>" of the
