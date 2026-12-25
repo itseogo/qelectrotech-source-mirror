@@ -209,6 +209,44 @@ class Matcher:
         self._by_size = sorted(
             (i for i, r in enumerate(recs) if r["bbox"]),
             key=lambda i: recs[i]["bbox"][2] - recs[i]["bbox"][0])
+        # Size-bucketed (rx0, ry0) offsets for O(1) exact matching of
+        # unrotated elements drawn in page coordinates (_fallback).
+        self._by_box_size = {}
+        for r in recs:
+            b = r.get("bbox")
+            if b and r.get("exact"):
+                w, h = b[2] - b[0], b[3] - b[1]
+                if w >= 4.0 and h >= 4.0:
+                    key = (round(w), round(h))
+                    self._by_box_size.setdefault(key, set()).add(
+                        (round(b[0], 2), round(b[1], 2)))
+
+    def _match_fallback_exact(self, subpaths, box):
+        """Try to match a page-coordinate cluster @p subpaths (with scene
+        bbox @p box) against the collection's exact keys before falling
+        back to creating a project-only element."""
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        if bw < 4.0 or bh < 4.0:
+            return None
+        offsets = set()
+        rw, rh = round(bw), round(bh)
+        for dw in (-1, 0, 1):
+            for dh in (-1, 0, 1):
+                offsets.update(self._by_box_size.get((rw + dw, rh + dh), ()))
+        if not offsets:
+            return None
+        for rx0, ry0 in sorted(offsets):
+            dx, dy = rx0 - box[0], ry0 - box[1]
+            shifted = [[(sp[0][0] + dx, sp[0][1] + dy),
+                        [(s[0],) + tuple((q[0] + dx, q[1] + dy) for q in s[1:]) for s in sp[1]],
+                        sp[2]] for sp in subpaths]
+            tokens = SI.segment_tokens(shifted)
+            if not tokens:
+                continue
+            found = self.index.by_exact.get(SI.tokens_key(tokens))
+            if found:
+                return found, (box[0] - rx0, box[1] - ry0), shifted
+        return None
 
     # -- candidates by size
     def _sized(self, w, h, slack):
@@ -613,6 +651,17 @@ class Matcher:
             if subpaths and all(_is_junction(sp) for sp in subpaths):
                 # junction dots Qt wrote in page coordinates
                 out.left["wires"].extend(members)
+                continue
+            # Check the collection by exact geometry before creating a new
+            # project-only element (recovers unrotated manufacturer/front
+            # elements whose transform Qt baked into page coordinates).
+            exact = self._match_fallback_exact(subpaths, box)
+            if exact is not None:
+                found, pos, local = exact
+                out.elements.append(Match(method="exact", candidates=found, position=pos,
+                                          rotation=0, mirrored=False, score=0.0, paths=members,
+                                          texts=[], local=local,
+                                          note="matched from page coordinates"))
                 continue
             # a comparison on samples found nothing right on the examples
             # and one false element: such a group stays the project's own
