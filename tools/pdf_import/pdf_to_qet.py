@@ -312,10 +312,14 @@ class FolioBuilder:
             if value:
                 ops.append({"op": "set_folio_border", "folio": f, "property": prop,
                             "value": _num(value)})
+        show_cols = (bool(fr.col_header_height)
+                     and not any("column headers hidden" in n for n in fr.notes))
+        show_rows = (bool(fr.row_header_width)
+                     and not any("row headers hidden" in n for n in fr.notes))
         ops.append({"op": "set_folio_border", "folio": f, "property": "display-columns",
-                    "value": "true" if fr.col_header_height else "false"})
+                    "value": "true" if show_cols else "false"})
         ops.append({"op": "set_folio_border", "folio": f, "property": "display-rows",
-                    "value": "true" if fr.row_header_width else "false"})
+                    "value": "true" if show_rows else "false"})
         if fr.titleblock_edge == "right":
             self.q("the title block stands on the right of the border; the folio has it at "
                    "the bottom (the scripting API cannot turn it)")
@@ -374,15 +378,21 @@ class FolioBuilder:
         if link in JOINING:
             self.joins.append([(self.refs[id(m)], t) for t in self.terms[id(m)].values()])
         if link in T.REPORTS:
-            self._record_report(m, ident, link)
+            self._record_report(m, ident, link, record)
         self.plan.counts["elements"] += 1
 
-    def _record_report(self, m, ident, link_type):
+    def _record_report(self, m, ident, link_type, record):
         col, row = _grid_cell(self.fr, m.position[0], m.position[1])
         raw_texts = [t.text.strip() for t in m.texts if (t.text or "").strip()]
+        ref_text = None
+        if self.fr is not None and m.texts and record.get("fields"):
+            ltexts = T.local_texts(m, self.fr)
+            ref_text = next((lt for lt in ltexts if _parse_report_ref([lt.text]) is not None),
+                            None)
         self.plan.reports.append(
             FolioReport(folio=self.folio, ref=f"${ident}", link_type=link_type,
-                        x=m.position[0], y=m.position[1], col=col, row=row, texts=raw_texts))
+                        x=m.position[0], y=m.position[1], col=col, row=row,
+                        texts=raw_texts, ref_text=ref_text))
 
     def project_element(self, m, terminals):
         if not m.local:
@@ -869,9 +879,9 @@ _REF_FOLIO_COL = re.compile(r"^/?(\d{1,3})[-./](\d{1,2})$")
 
 class FolioReport:
     __slots__ = ("folio", "ref", "link_type", "x", "y", "col", "row", "texts",
-                 "target", "signals")
+                 "target", "signals", "ref_text")
 
-    def __init__(self, folio, ref, link_type, x, y, col, row, texts):
+    def __init__(self, folio, ref, link_type, x, y, col, row, texts, ref_text=None):
         self.folio = folio
         self.ref = ref
         self.link_type = link_type
@@ -882,6 +892,7 @@ class FolioReport:
         self.texts = texts
         self.target = _parse_report_ref(texts)
         self.signals = _report_signals(texts)
+        self.ref_text = ref_text
 
 
 def _grid_cell(fr, x, y):
@@ -957,6 +968,17 @@ def link_folio_reports(plan):
         used_p.add(id(prv))
         plan.ops.append({"op": "link_elements", "folio": nxt.folio, "element": nxt.ref,
                          "to_folio": prv.folio, "to": prv.ref})
+        # Restore each linked report's reference text placement/rotation from
+        # the PDF after link_elements (which otherwise resets it to 0 deg).
+        for rep in (nxt, prv):
+            lt = rep.ref_text
+            if lt is None:
+                continue
+            for prop, val in (("x", _num(lt.x)), ("y", _num(lt.y)),
+                              ("rotation", _num(lt.rotation)), ("size", _num(lt.size))):
+                plan.ops.append({"op": "set_element_text", "folio": rep.folio,
+                                 "element": rep.ref, "index": 0,
+                                 "property": prop, "value": str(val)})
         plan.counts["links"] += 1
 
     # Pass 1: Mutual coordinate reference + shared signal name
