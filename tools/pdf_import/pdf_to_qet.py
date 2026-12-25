@@ -125,13 +125,42 @@ def _flatten(start, segments, steps=8):
     return pts
 
 
-def definition_xml(name, local, terminals, filled):
+_ELMT_COLORS = (
+    ("black",     (0.0,  0.0,  0.0)),
+    ("white",     (1.0,  1.0,  1.0)),
+    ("lightgray", (0.83, 0.83, 0.83)),
+    ("gray",      (0.5,  0.5,  0.5)),
+    ("red",       (1.0,  0.0,  0.0)),
+    ("green",     (0.0,  0.5,  0.0)),
+    ("blue",      (0.0,  0.0,  1.0)),
+    ("yellow",    (1.0,  1.0,  0.0)),
+    ("cyan",      (0.0,  1.0,  1.0)),
+    ("magenta",   (1.0,  0.0,  1.0)),
+    ("orange",    (1.0,  0.65, 0.0)),
+    ("purple",    (0.5,  0.0,  0.5)),
+    ("brun",      (0.65, 0.16, 0.16)),
+)
+
+
+def _elmt_color(rgb, default="black"):
+    """Map an RGB tuple (0..1) to the nearest QElectroTech .elmt color name."""
+    if not rgb or isinstance(rgb, bool):
+        return default if rgb else "none"
+    r, g, b = rgb[:3]
+    best = min(_ELMT_COLORS,
+               key=lambda kv: (r - kv[1][0]) ** 2 + (g - kv[1][1]) ** 2 + (b - kv[1][2]) ** 2)
+    return best[0]
+
+
+def definition_xml(name, local, terminals, filled, strokes=None):
     """An element definition drawing @p local (subpaths in the element's
     own coordinates: [start, segments, closed]) with @p terminals
     [(x, y, orientation n/e/s/w, uuid)]. Lines and polygons only: the PDF
     has no arcs or texts of their own."""
     body, xs, ys = [], [], []
-    for (start, segments, closed), fill in zip(local, filled):
+    if strokes is None:
+        strokes = [None] * len(local)
+    for (start, segments, closed), fill, stroke in zip(local, filled, strokes):
         pts = _flatten(start, segments)
         clean = [pts[0]]
         for p in pts[1:]:
@@ -144,8 +173,15 @@ def definition_xml(name, local, terminals, filled):
             continue
         xs += [p[0] for p in clean]
         ys += [p[1] for p in clean]
-        style = (f"line-style:normal;line-weight:normal;filling:{'black' if fill else 'none'};"
-                 "color:black")
+        fill_name = _elmt_color(fill, "black") if fill else "none"
+        if stroke:
+            stroke_name = _elmt_color(stroke, "black")
+        elif fill_name != "none":
+            stroke_name = fill_name
+        else:
+            stroke_name = "black"
+        style = (f"line-style:normal;line-weight:normal;filling:{fill_name};"
+                 f"color:{stroke_name}")
         if len(clean) == 2 and not closed:
             (x1, y1), (x2, y2) = clean
             body.append(f'<line x1="{_num(x1)}" y1="{_num(y1)}" x2="{_num(x2)}" y2="{_num(y2)}" '
@@ -354,16 +390,18 @@ class FolioBuilder:
                    f"left out")
             self.free_texts(m)
             return
-        filled = []
+        filled, strokes = [], []
         for p in m.paths:
-            filled += [bool(p.fill)] * len(p.subpaths)
-        filled += [False] * (len(m.local) - len(filled))
+            filled += [p.fill_color or True if p.fill else None] * len(p.subpaths)
+            strokes += [p.color or True if p.stroke else None] * len(p.subpaths)
+        filled += [None] * (len(m.local) - len(filled))
+        strokes += [None] * (len(m.local) - len(strokes))
         terms = []
         for t in terminals:
             lx, ly = W.local_of(m, t.x, t.y)
             uid = "{" + str(_uuid.uuid5(_NS, f"{self.folio}/{t.x:.2f}/{t.y:.2f}")) + "}"
             terms.append((lx, ly, _local_direction(m, t.orientation), uid))
-        xml = definition_xml(f"Drawing from folio {self.folio + 1}", m.local, terms, filled)
+        xml = definition_xml(f"Drawing from folio {self.folio + 1}", m.local, terms, filled, strokes)
         rel = f"folio{self.folio + 1}/" + hashlib.sha1(xml.encode()).hexdigest()[:12] + ".elmt"
         self.plan.definitions[rel] = xml
         ident = self._place(m, self.plan.custom(rel))
