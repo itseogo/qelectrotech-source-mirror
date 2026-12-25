@@ -384,15 +384,17 @@ class FolioBuilder:
     def _record_report(self, m, ident, link_type, record):
         col, row = _grid_cell(self.fr, m.position[0], m.position[1])
         raw_texts = [t.text.strip() for t in m.texts if (t.text or "").strip()]
-        ref_text = None
+        ref_text, sig_text = None, None
         if self.fr is not None and m.texts and record.get("fields"):
             ltexts = T.local_texts(m, self.fr)
             ref_text = next((lt for lt in ltexts if _parse_report_ref([lt.text]) is not None),
                             None)
+            sig_text = next((lt for lt in ltexts if _parse_report_ref([lt.text]) is None),
+                            None)
         self.plan.reports.append(
             FolioReport(folio=self.folio, ref=f"${ident}", link_type=link_type,
                         x=m.position[0], y=m.position[1], col=col, row=row,
-                        texts=raw_texts, ref_text=ref_text))
+                        texts=raw_texts, ref_text=ref_text, sig_text=sig_text))
 
     def project_element(self, m, terminals):
         if not m.local:
@@ -885,9 +887,10 @@ _REF_FOLIO_COL = re.compile(r"^/?(\d{1,3})[-./](\d{1,2})$")
 
 class FolioReport:
     __slots__ = ("folio", "ref", "link_type", "x", "y", "col", "row", "texts",
-                 "target", "signals", "ref_text")
+                 "target", "signals", "ref_text", "sig_text")
 
-    def __init__(self, folio, ref, link_type, x, y, col, row, texts, ref_text=None):
+    def __init__(self, folio, ref, link_type, x, y, col, row, texts,
+                 ref_text=None, sig_text=None):
         self.folio = folio
         self.ref = ref
         self.link_type = link_type
@@ -899,6 +902,7 @@ class FolioReport:
         self.target = _parse_report_ref(texts)
         self.signals = _report_signals(texts)
         self.ref_text = ref_text
+        self.sig_text = sig_text
 
 
 def _grid_cell(fr, x, y):
@@ -975,13 +979,41 @@ def link_folio_reports(plan):
         plan.ops.append({"op": "link_elements", "folio": nxt.folio, "element": nxt.ref,
                          "to_folio": prv.folio, "to": prv.ref})
         # Restore each linked report's reference text placement/rotation from
-        # the PDF after link_elements (which otherwise resets it to 0 deg).
+        # the PDF after link_elements (which otherwise resets it to 0 deg),
+        # keeping it clear of any companion signal text on the same report.
         for rep in (nxt, prv):
-            lt = rep.ref_text
-            if lt is None:
+            lt, sig = rep.ref_text, rep.sig_text
+            if lt is None and sig is None:
                 continue
-            for prop, val in (("x", _num(lt.x)), ("y", _num(lt.y)),
-                              ("rotation", _num(lt.rotation)), ("size", _num(lt.size))):
+            if lt is None:
+                a = math.radians(sig.rotation)
+                ca, sa = math.cos(a), math.sin(a)
+                sig_w = len(sig.text) * (sig.size * 0.72) + 8.0
+                coord_w = max(26.0, sig.size * 3.8)
+                shift = sig_w if rep.link_type == "next_report" else -coord_w
+                rx, ry = sig.x + ca * shift, sig.y + sa * shift
+                rot, size = sig.rotation, sig.size
+            else:
+                rx, ry, rot, size = lt.x, lt.y, lt.rotation, lt.size
+                if sig is not None and abs((rot - sig.rotation + 180) % 360 - 180) < 5:
+                    a = math.radians(rot)
+                    ca, sa = math.cos(a), math.sin(a)
+                    dx, dy = sig.x - rx, sig.y - ry
+                    along = dx * ca + dy * sa
+                    across = abs(-dx * sa + dy * ca)
+                    sig_w = len(sig.text) * (sig.size * 0.72) + 6.0
+                    coord_w = max(26.0, size * 3.8)
+                    if across < max(8.0, size * 1.2):
+                        if 0.0 <= along < coord_w:
+                            nudge = coord_w - along
+                            rx -= ca * nudge
+                            ry -= sa * nudge
+                        elif -sig_w < along < 0.0:
+                            nudge = sig_w + along
+                            rx += ca * nudge
+                            ry += sa * nudge
+            for prop, val in (("x", _num(rx)), ("y", _num(ry)),
+                              ("rotation", _num(rot)), ("size", _num(size))):
                 plan.ops.append({"op": "set_element_text", "folio": rep.folio,
                                  "element": rep.ref, "index": 0,
                                  "property": prop, "value": str(val)})
