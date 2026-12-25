@@ -205,8 +205,11 @@ class ImportPlan:
         # the scripting API sets none, set_text_sizes() writes them
         self.text_sizes = {}
         self.folio_texts = {}   # folio -> texts of the folio placed there
+        self.custom_titleblocks = {}  # folio -> unexplained cells from custom title block
+        self.reports = []       # FolioReport records across all folios
         self.counts = {"elements": 0, "project": 0, "conductors": 0, "shapes": 0,
-                       "labels": 0, "element_texts": 0, "free_texts": 0, "wire_numbers": 0, "templates": 0, "title_fields": 0}
+                       "labels": 0, "element_texts": 0, "free_texts": 0, "wire_numbers": 0,
+                       "templates": 0, "title_fields": 0, "links": 0}
 
     def custom(self, rel):
         return f"custom://{IMPORT_FOLDER}/{rel}"
@@ -230,6 +233,7 @@ class FolioBuilder:
         self.kept = []          # texts kept as texts of their element: no field
         self.references = 0     # texts of folio reports, not read
         self.built = []         # (Wire, (ref, terminal), (ref, terminal)): conductors made
+        self.deferred_props = []  # (Wire, ((ref, term), (ref, term)), [(prop, value)])
         self.joins = []         # [(ref, terminal)]: terminals one element joins
         self.start = len(plan.ops)  # where the operations of the folio begin
         self.title_texts = []   # TextItems of the title block
@@ -249,8 +253,26 @@ class FolioBuilder:
         # (wire_numbers())
         ops.append({"op": "set_conductor_default", "folio": f, "property": "displaytext",
                     "value": "false"})
-        for prop, value in (("columns", fr.cols), ("column-width", fr.colsize),
-                            ("rows", fr.rows), ("row-height", fr.rowsize)):
+        cols, colsize = fr.cols, fr.colsize
+        rows, rowsize = fr.rows, fr.rowsize
+        if cols and cols > 99:
+            total = cols * (colsize or 60.0)
+            new_colsize = min(1000, max(1, round(total / 99)))
+            self.q(f"folio has {cols} columns (scripting API max is 99); scaled border to "
+                   f"99 x {new_colsize} px to preserve total width")
+            cols, colsize = 99, new_colsize
+        if rows and rows > 99:
+            total = rows * (rowsize or 80.0)
+            new_rowsize = min(1000, max(1, round(total / 99)))
+            self.q(f"folio has {rows} rows (scripting API max is 99); scaled border to "
+                   f"99 x {new_rowsize} px to preserve total height")
+            rows, rowsize = 99, new_rowsize
+        if colsize:
+            colsize = min(1000, max(1, colsize))
+        if rowsize:
+            rowsize = min(1000, max(1, rowsize))
+        for prop, value in (("columns", cols), ("column-width", colsize),
+                            ("rows", rows), ("row-height", rowsize)):
             if value:
                 ops.append({"op": "set_folio_border", "folio": f, "property": prop,
                             "value": _num(value)})
@@ -315,7 +337,16 @@ class FolioBuilder:
                              for i in range(len(record["terminals"]))}
         if link in JOINING:
             self.joins.append([(self.refs[id(m)], t) for t in self.terms[id(m)].values()])
+        if link in T.REPORTS:
+            self._record_report(m, ident, link)
         self.plan.counts["elements"] += 1
+
+    def _record_report(self, m, ident, link_type):
+        col, row = _grid_cell(self.fr, m.position[0], m.position[1])
+        raw_texts = [t.text.strip() for t in m.texts if (t.text or "").strip()]
+        self.plan.reports.append(
+            FolioReport(folio=self.folio, ref=f"${ident}", link_type=link_type,
+                        x=m.position[0], y=m.position[1], col=col, row=row, texts=raw_texts))
 
     def project_element(self, m, terminals):
         if not m.local:
@@ -550,7 +581,9 @@ class FolioBuilder:
             if odd:
                 template = None
         if template is None:
-            sure, unsure = TB.read_labels(templates, [s for _, _, s in d.texts])
+            sure, unsure, unexplained = TB.read_custom_cells(templates, d)
+            if "title" not in sure and unexplained:
+                self.plan.custom_titleblocks[f] = unexplained
             self.q(f"the title block is no template of the collection (a template of the "
                    f"project, or one changed): the folio keeps the default template, with the "
                    f"fields its texts name ({', '.join(sorted(k for k in sure if k in TB.FIELDS)) or 'none'})")
@@ -619,17 +652,12 @@ class FolioBuilder:
         if first and w.dashed and _same_path(first[1], w.points):
             # a bicolor conductor: QElectroTech draws the second colour as
             # dashes over the first, along the same path
-            end, _ = first
-            if end is None:
-                self.q(f"wire from ({w.points[0][0]:.0f}, {w.points[0][1]:.0f}): second colour "
-                       f"{_hex(w.color)} not set (both its terminals carry other wires)")
-                return
+            ends, _ = first
             width = w.path.width or 1.0
             dash = round(w.path.dash[0][0] / width) if w.path.dash and w.path.dash[0] else 0
-            for prop, value in (("bicolor", "true"), ("color2", _hex(w.color) or "#000000"),
-                                ("dash-size", str(max(1, dash)))):
-                self.plan.ops.append({"op": "set_conductor", "folio": f, "element": end[0],
-                                      "terminal": end[1], "property": prop, "value": value})
+            bicolor_props = [("bicolor", "true"), ("color2", _hex(w.color) or "#000000"),
+                             ("dash-size", str(max(1, dash)))]
+            self.deferred_props.append((w, ends, bicolor_props))
             return
         if pair in self.pairs or len(pair) == 1:
             # QElectroTech joins two terminals by one conductor only
@@ -653,23 +681,31 @@ class FolioBuilder:
             props.append(("condsize", _num(w.width)))
         if w.dashed:
             props.append(("style", "dashed"))
-        for end in ((ra, ta), (rb, tb)):
+        ends = ((ra, ta), (rb, tb))
+        for end in ends:
             self.carried[end] = self.carried.get(end, 0) + 1
-        # set_conductor names the wire by a terminal that carries only it,
-        # and gives the property to every wire of the potential
-        end = next((e for e in ((ra, ta), (rb, tb)) if self.carried[e] == 1), None)
-        self.pairs[pair] = (end, w.points)
+        self.pairs[pair] = (ends, w.points)
         self.built.append((w, (ra, ta), (rb, tb)))
-        if props and end is None:
-            self.q(f"wire from ({w.points[0][0]:.0f}, {w.points[0][1]:.0f}) to "
-                   f"({w.points[-1][0]:.0f}, {w.points[-1][1]:.0f}): "
-                   f"{', '.join(f'{k} {v}' for k, v in props)} not set (both its terminals carry "
-                   f"other wires)")
-            props = []
-        for prop, value in props:
-            self.plan.ops.append({"op": "set_conductor", "folio": f, "element": end[0],
-                                  "terminal": end[1], "property": prop, "value": value})
+        if props:
+            self.deferred_props.append((w, ends, props))
         self.plan.counts["conductors"] += 1
+
+    def flush_conductor_props(self):
+        """Emit set_conductor operations after all add_conductor calls on
+        this folio so joining two branches never triggers QElectroTech's
+        potential-choice dialog and terminal wire counts are final."""
+        f = self.folio
+        for w, ends, props in self.deferred_props:
+            end = next((e for e in ends if self.carried.get(e, 0) == 1), None)
+            if end is None:
+                self.q(f"wire from ({w.points[0][0]:.0f}, {w.points[0][1]:.0f}) to "
+                       f"({w.points[-1][0]:.0f}, {w.points[-1][1]:.0f}): "
+                       f"{', '.join(f'{k} {v}' for k, v in props)} not set (both its terminals "
+                       f"carry other wires)")
+                continue
+            for prop, value in props:
+                self.plan.ops.append({"op": "set_conductor", "folio": f, "element": end[0],
+                                      "terminal": end[1], "property": prop, "value": value})
 
     def _shape(self, s):
         f = self.folio
@@ -744,6 +780,7 @@ def plan_page(plan, folio, content, index, matcher, finder, extra_roots=(), temp
         b.project_element(m, pw.terminals.get(id(m), []))
     for w in pw.wires:
         b.conductor(w)
+    b.flush_conductor_props()
     for s in pw.shapes:
         b._shape(s)
     b.page_texts(content, ps)
@@ -787,6 +824,161 @@ def plan_page(plan, folio, content, index, matcher, finder, extra_roots=(), temp
             b.q(f"{len(ps.left[key])} paths left out: {what}")
 
 
+_REF_FOLIO_ROW_COL = re.compile(r"^/?(\d{1,3})[-./]([A-Za-z])(\d{1,2})$")
+_REF_FOLIO_COL_ROW = re.compile(r"^/?(\d{1,3})[-./](\d{1,2})([A-Za-z])$")
+_REF_FOLIO_COL = re.compile(r"^/?(\d{1,3})[-./](\d{1,2})$")
+
+
+class FolioReport:
+    __slots__ = ("folio", "ref", "link_type", "x", "y", "col", "row", "texts",
+                 "target", "signals")
+
+    def __init__(self, folio, ref, link_type, x, y, col, row, texts):
+        self.folio = folio
+        self.ref = ref
+        self.link_type = link_type
+        self.x = x
+        self.y = y
+        self.col = col
+        self.row = row
+        self.texts = texts
+        self.target = _parse_report_ref(texts)
+        self.signals = _report_signals(texts)
+
+
+def _grid_cell(fr, x, y):
+    """1-based (column, row) of scene point (x, y) in frame @p fr."""
+    if fr is None or not fr.border:
+        return None, None
+    bx, by, _, _ = fr.border
+    col = None
+    if fr.colsize and fr.colsize > 0:
+        c = int((x - (bx + (fr.row_header_width or 0))) // fr.colsize) + 1
+        col = max(1, min(fr.cols or c, c))
+    row = None
+    if fr.rowsize and fr.rowsize > 0:
+        r = int((y - (by + (fr.col_header_height or 0))) // fr.rowsize) + 1
+        row = max(1, min(fr.rows or r, r))
+    return col, row
+
+
+def _parse_report_ref(texts):
+    """Parse target (folio_1based, row_opt, col_opt) from folio report texts."""
+    for raw in texts:
+        s = re.sub(r"\s+", "", raw or "")
+        m = _REF_FOLIO_ROW_COL.match(s)
+        if m:
+            return int(m.group(1)), ord(m.group(2).upper()) - 64, int(m.group(3))
+        m = _REF_FOLIO_COL_ROW.match(s)
+        if m:
+            return int(m.group(1)), ord(m.group(3).upper()) - 64, int(m.group(2))
+        m = _REF_FOLIO_COL.match(s)
+        if m:
+            return int(m.group(1)), None, int(m.group(2))
+    return None
+
+
+def _report_signals(texts):
+    """Normalized potential/signal labels from a folio report's texts."""
+    out = set()
+    for raw in texts:
+        s = re.sub(r"\s+", " ", raw or "").strip()
+        if not s or _parse_report_ref([s]) is not None:
+            continue
+        cleaned = s.strip("/").strip()
+        if len(cleaned) >= 2 and any(c.isalpha() for c in cleaned):
+            out.add(cleaned.lower())
+    return out
+
+
+def _points_to(src, dst):
+    """Whether folio report @p src's parsed target matches @p dst's folio/col/row."""
+    if src.target is None:
+        return False
+    tf, tr, tc = src.target
+    if tf != dst.folio + 1:
+        return False
+    if tc is not None and dst.col is not None and tc != dst.col:
+        return False
+    if tr is not None and dst.row is not None and tr != dst.row:
+        return False
+    return True
+
+
+def link_folio_reports(plan):
+    """Match outgoing (next_report) and incoming (previous_report) folio
+    reports across folios and emit link_elements operations."""
+    nexts = [r for r in plan.reports if r.link_type == "next_report"]
+    prevs = [r for r in plan.reports if r.link_type == "previous_report"]
+    if not nexts or not prevs:
+        return
+    used_n, used_p = set(), set()
+
+    def link(nxt, prv):
+        used_n.add(id(nxt))
+        used_p.add(id(prv))
+        plan.ops.append({"op": "link_elements", "folio": nxt.folio, "element": nxt.ref,
+                         "to_folio": prv.folio, "to": prv.ref})
+        plan.counts["links"] += 1
+
+    # Pass 1: Mutual coordinate reference + shared signal name
+    for nxt in nexts:
+        if id(nxt) in used_n or not nxt.signals:
+            continue
+        cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
+                 and _points_to(nxt, p) and _points_to(p, nxt) and (nxt.signals & p.signals)]
+        if len(cands) == 1:
+            link(nxt, cands[0])
+
+    # Pass 2: Mutual coordinate reference (tie-break by signal, then vertical order)
+    for nxt in sorted(nexts, key=lambda r: (r.folio, r.col or 0, r.y)):
+        if id(nxt) in used_n:
+            continue
+        cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
+                 and _points_to(nxt, p) and _points_to(p, nxt)]
+        if not cands:
+            continue
+        sig_cands = [p for p in cands if nxt.signals & p.signals]
+        if sig_cands:
+            cands = sig_cands
+        cands.sort(key=lambda p: (abs(p.y - nxt.y), p.y))
+        link(nxt, cands[0])
+
+    # Pass 3: One-sided coordinate reference + exact signal name match
+    for nxt in nexts:
+        if id(nxt) in used_n or not nxt.signals:
+            continue
+        cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
+                 and (_points_to(nxt, p) or _points_to(p, nxt)) and (nxt.signals & p.signals)]
+        if len(cands) == 1:
+            link(nxt, cands[0])
+
+    # Pass 4: Consecutive-folio chain (folio f -> folio f + 1) with unique signal name
+    for nxt in nexts:
+        if id(nxt) in used_n or not nxt.signals:
+            continue
+        for sig in sorted(nxt.signals):
+            same_n = [n for n in nexts if id(n) not in used_n and n.folio == nxt.folio
+                      and sig in n.signals]
+            same_p = [p for p in prevs if id(p) not in used_p and p.folio == nxt.folio + 1
+                      and sig in p.signals]
+            if len(same_n) == 1 and len(same_p) == 1:
+                link(same_n[0], same_p[0])
+                break
+
+    # Pass 5: Globally unique signal name pair (len >= 3) across different folios
+    for nxt in nexts:
+        if id(nxt) in used_n or not nxt.signals:
+            continue
+        for sig in sorted(s for s in nxt.signals if len(s) >= 3):
+            same_n = [n for n in nexts if id(n) not in used_n and sig in n.signals]
+            same_p = [p for p in prevs if id(p) not in used_p and sig in p.signals
+                      and p.folio != nxt.folio]
+            if len(same_n) == 1 and len(same_p) == 1:
+                link(same_n[0], same_p[0])
+                break
+
+
 def plan_of(source, index, extra_roots=()):
     """Reads the PDF @p source: (ImportPlan, seconds per page)."""
     doc = R.PdfDocument.open(source)
@@ -805,6 +997,17 @@ def plan_of(source, index, extra_roots=()):
     for i, page in enumerate(pages):
         _progress(35 + 40 * i / max(1, len(pages)), f"folio {i + 1}")
         plan_page(plan, i, page.content(), index, matcher, finder, extra_roots, templates)
+    for folio, inferred_title in sorted(TB.infer_custom_titles(plan.custom_titleblocks).items()):
+        plan.ops.append({"op": "set_folio", "folio": folio, "property": "title",
+                         "value": inferred_title})
+        plan.counts["title_fields"] += 1
+    link_folio_reports(plan)
+    # Run all set_conductor operations after all add_conductor and link_elements
+    # operations so linking reports never hits QElectroTech's potential-choice
+    # dialog when two folios have different conductor styles/widths.
+    other_ops = [op for op in plan.ops if op.get("op") != "set_conductor"]
+    conductor_ops = [op for op in plan.ops if op.get("op") == "set_conductor"]
+    plan.ops = other_ops + conductor_ops
     return plan
 
 
@@ -935,10 +1138,11 @@ def write_questions(path, source, plan):
          + (" (" + ", ".join(f"folio {f + 1}: {n}" for f, n in sorted(plan.folio_texts.items()))
             + ")" if plan.folio_texts else ""),
          f"Title blocks: {c['templates']} of {plan.folios} folios drawn by a template of the "
-         f"collection, {c['title_fields']} fields set",
+         f"collection, {c['title_fields']} fields set"
+         + (f"  ·  Folio reports: {c['links']} linked pairs" if plan.reports else ""),
          "", "The import could not derive these points unambiguously from the PDF. The",
          "assumption named is what the QElectroTech project shows; please check it there.",
-         "Cross references and folio reports are not imported yet.", ""]
+         "Master/slave cross references are not imported yet.", ""]
     z += ["- " + q for q in plan.questions]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(z) + "\n")
