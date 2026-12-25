@@ -906,7 +906,7 @@ class TextItem:
 
 class ImageItem:
     """An image XObject: the corners of its unit square on the page."""
-    __slots__ = ("name", "corners", "width", "height", "ctm", "index", "group")
+    __slots__ = ("name", "corners", "width", "height", "ctm", "index", "group", "data")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1392,10 +1392,14 @@ class Interpreter:
         subtype = self.doc.resolve(xo.dict.get("Subtype"))
         if subtype == "Image":
             corners = [apply(state.ctm, *p) for p in ((0, 0), (1, 0), (1, 1), (0, 1))]
+            flt = self.doc.resolve(xo.dict.get("Filter"))
+            if isinstance(flt, list) and len(flt) == 1:
+                flt = self.doc.resolve(flt[0])
+            raw_img = xo.raw if str(flt) == "DCTDecode" and len(xo.raw) <= 8 * 1024 * 1024 else None
             self.out.images.append(ImageItem(
                 name=str(name), corners=corners, width=self.doc.resolve(xo.dict.get("Width")),
                 height=self.doc.resolve(xo.dict.get("Height")), ctm=state.ctm,
-                index=self.counter, group=tuple(groups)))
+                index=self.counter, group=tuple(groups), data=raw_img))
             self.counter += 1
         elif subtype == "Form" and depth < self.MAX_DEPTH:
             inner = state.copy()
