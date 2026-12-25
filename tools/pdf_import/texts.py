@@ -56,6 +56,7 @@ SIZE_SLACK = 0.6        # pt between the size of a text and of a field
 # XE:2, H1.2), not a value with its unit (63A, 230VAC, 400/230V, 2,5mm²)
 LABEL = re.compile(r"^[-+=]?[\w.:/+-]{1,12}$")
 VALUE = re.compile(r"^[\d.,/]+\s*[µmkM]?(A|V|VA|VAC|VDC|W|Hz|HZ|Ω|mm²|mm2|%)$")
+_REPORT_COORD = re.compile(r"^/?\d{1,3}[-./]([A-Za-z]\d{1,2}|\d{1,2}[A-Za-z]?)$")
 
 
 class LocalText:
@@ -242,7 +243,17 @@ def read(record, texts, largest=None):
             used.add(id(hit))
             out.static.append(hit)
     if record and record.get("link_type") in REPORTS:
-        out.references = [t for t in texts if id(t) not in used]
+        # Coordinate cross-references (e.g. "5-A1", "11-3", "21-2") are
+        # regenerated dynamically by QElectroTech once reports are linked;
+        # keep any other designation/signal texts (e.g. "/L1_NH", "L1_Netz/")
+        # on the report element so they are not lost.
+        for t in texts:
+            if id(t) in used:
+                continue
+            if _REPORT_COORD.match(re.sub(r"\s+", "", t.text)):
+                out.references.append(t)
+            else:
+                out.added.append(t)
         return out
     found = {}
     for i, f in enumerate(fields):

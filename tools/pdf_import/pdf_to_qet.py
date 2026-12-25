@@ -1182,6 +1182,27 @@ def set_text_sizes(target, plan):
     return done
 
 
+def set_report_formula(target, plan):
+    """When the PDF's folio report coordinates omit row letters (e.g.
+    '11-3', '21-2' instead of '11-A3'), set the project's default folio
+    report formula from '%f-%l%c' to '%f-%c' so QElectroTech displays
+    the same format as the original PDF."""
+    targets = [r.target for r in plan.reports if r.target is not None]
+    if not targets:
+        return False
+    without_row = sum(1 for _, tr, tc in targets if tr is None and tc is not None)
+    if without_row * 2 <= len(targets):
+        return False
+    with open(target, encoding="utf-8") as f:
+        s = f.read()
+    updated = s.replace('<report label="%f-%l%c"/>', '<report label="%f-%c"/>', 1)
+    if updated == s:
+        return False
+    with open(target, "w", encoding="utf-8", newline="\n") as f:
+        f.write(updated)
+    return True
+
+
 def _describe(op):
     keep = ("path", "x", "y", "shape", "x1", "y1", "property", "value", "corners")
     return ", ".join(f"{k} {op[k]}" for k in keep if k in op)
@@ -1290,6 +1311,7 @@ def convert(source, target, extra=(), cache=None):
     if sized != len(plan.text_sizes):
         plan.questions.append(f"{len(plan.text_sizes) - sized} texts of the folio were not "
                               f"found again in the project: they keep the folio's text size")
+    set_report_formula(target, plan)
     write_questions(questions_path(target), source, plan)
     _progress(100, "done")
     return target
