@@ -425,7 +425,7 @@ class FolioBuilder:
         """The label, information and text fields of the element @p ident
         (placed for @p m with the index @p record, None for an element of
         the project only), from the texts drawn with it."""
-        if self.fr is None or not m.texts:
+        if self.fr is None or (not m.texts and not (record and record.get("fields"))):
             return
         f, el = self.folio, f"${ident}"
         et = T.read(record, T.local_texts(m, self.fr))
@@ -453,6 +453,12 @@ class FolioBuilder:
         for key, t in sorted(et.infos.items()):
             ops.append({"op": "set_info", "folio": f, "element": el, "key": key,
                         "value": t.text})
+        for key in sorted(set(et.cleared_infos)):
+            if key == "label":
+                ops.append({"op": "set_label", "folio": f, "element": el, "label": ""})
+            elif key not in et.infos:
+                ops.append({"op": "set_info", "folio": f, "element": el, "key": key,
+                            "value": ""})
         for index, t in sorted(et.shown.items()):
             if fields[index]["from"] != "UserText":
                 field(index, "source", "text")

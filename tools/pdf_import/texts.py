@@ -176,6 +176,7 @@ class ElementTexts:
     def __init__(self):
         self.static, self.label, self.infos, self.references = [], None, {}, []
         self.shown, self.moved, self.cleared, self.added = {}, {}, [], []
+        self.cleared_infos = []
         self.label_added, self.label_how, self.unread = False, None, False
 
 
@@ -274,6 +275,10 @@ def read(record, texts, largest=None):
                 out.cleared.append(i)
             continue
         if hit is None:
+            if (f["from"] == "ElementInfo" and f["info"]
+                    and f["info"] not in NO_INFO and f["text"].strip()):
+                if f["info"] != "label":
+                    out.cleared_infos.append(f["info"])
             continue
         if f["from"] == "ElementInfo" and f["info"] and f["info"] not in NO_INFO:
             if f["info"] == "label":
@@ -302,6 +307,11 @@ def read(record, texts, largest=None):
             else:
                 out.added.append(hit)
                 out.label_added, out.label_how = True, "added"
+    if out.label is None and not slave:
+        for i, f in enumerate(fields):
+            if f["from"] == "ElementInfo" and f["info"] == "label" and f["text"].strip():
+                out.cleared_infos.append("label")
+                break
     out.unread = out.label is None and not slave and bool(rest)
     out.added += rest
     return out
