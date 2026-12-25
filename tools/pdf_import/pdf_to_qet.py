@@ -891,16 +891,16 @@ def _report_signals(texts):
     return out
 
 
-def _points_to(src, dst):
+def _points_to(src, dst, col_slack=0):
     """Whether folio report @p src's parsed target matches @p dst's folio/col/row."""
     if src.target is None:
         return False
     tf, tr, tc = src.target
     if tf != dst.folio + 1:
         return False
-    if tc is not None and dst.col is not None and tc != dst.col:
+    if tc is not None and dst.col is not None and abs(tc - dst.col) > col_slack:
         return False
-    if tr is not None and dst.row is not None and tr != dst.row:
+    if tr is not None and dst.row is not None and abs(tr - dst.row) > col_slack:
         return False
     return True
 
@@ -922,13 +922,15 @@ def link_folio_reports(plan):
         plan.counts["links"] += 1
 
     # Pass 1: Mutual coordinate reference + shared signal name
-    for nxt in nexts:
-        if id(nxt) in used_n or not nxt.signals:
-            continue
-        cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
-                 and _points_to(nxt, p) and _points_to(p, nxt) and (nxt.signals & p.signals)]
-        if len(cands) == 1:
-            link(nxt, cands[0])
+    for slack in (0, 1):
+        for nxt in nexts:
+            if id(nxt) in used_n or not nxt.signals:
+                continue
+            cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
+                     and _points_to(nxt, p, slack) and _points_to(p, nxt, slack)
+                     and (nxt.signals & p.signals)]
+            if len(cands) == 1:
+                link(nxt, cands[0])
 
     # Pass 2: Mutual coordinate reference (tie-break by signal, then vertical order)
     for nxt in sorted(nexts, key=lambda r: (r.folio, r.col or 0, r.y)):
@@ -945,13 +947,15 @@ def link_folio_reports(plan):
         link(nxt, cands[0])
 
     # Pass 3: One-sided coordinate reference + exact signal name match
-    for nxt in nexts:
-        if id(nxt) in used_n or not nxt.signals:
-            continue
-        cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
-                 and (_points_to(nxt, p) or _points_to(p, nxt)) and (nxt.signals & p.signals)]
-        if len(cands) == 1:
-            link(nxt, cands[0])
+    for slack in (0, 1):
+        for nxt in nexts:
+            if id(nxt) in used_n or not nxt.signals:
+                continue
+            cands = [p for p in prevs if id(p) not in used_p and p.folio != nxt.folio
+                     and (_points_to(nxt, p, slack) or _points_to(p, nxt, slack))
+                     and (nxt.signals & p.signals)]
+            if len(cands) == 1:
+                link(nxt, cands[0])
 
     # Pass 4: Consecutive-folio chain (folio f -> folio f + 1) with unique signal name
     for nxt in nexts:

@@ -603,7 +603,9 @@ class Matcher:
                 out.left["titleblock"].extend(members)
                 continue
             if fr.border and box[2] - box[0] > fr.border[2] * 0.6:
-                out.left["other"].extend(members)
+                # Wide drawings in page coordinates (e.g. cabinet layouts / mounting
+                # plates) are kept as free shapes rather than dropped into "other".
+                out.left["shapes"].extend(members)
                 continue
             subpaths = []
             for p in members:

@@ -112,12 +112,19 @@ def points(size_px):
     return round(size_px * PT_PER_PX * 2) / 2
 
 
+def _clean(text):
+    """Replace literal tabs (which Qt's PDF font ToUnicode CMap can emit
+    for spaces and which QGraphicsTextItem renders as wide tab stops)
+    with ordinary spaces."""
+    return (text or "").replace("\t", " ").strip()
+
+
 def free_text(fr, t):
     """A LocalText of a text drawn by itself on the folio: x, y and
     rotation in the scene."""
     anchor, angle, size_px = scene_text(fr, t)
     x, y = _box_start(anchor, angle, size_px, t.ascent or ASCENT)
-    return LocalText(text=(t.text or "").strip(), x=x, y=y, rotation=_turn(angle),
+    return LocalText(text=_clean(t.text), x=x, y=y, rotation=_turn(angle),
                      size=points(size_px), scene=(x, y), anchor=anchor, item=t)
 
 
@@ -135,7 +142,7 @@ def local_texts(m, fr):
         lx2, ly2 = W.local_of(m, anchor[0] + math.cos(a), anchor[1] + math.sin(a))
         local_angle = math.degrees(math.atan2(ly2 - ly, lx2 - lx))
         x, y = _box_start((lx, ly), local_angle, size_px, t.ascent or ASCENT)
-        out.append(LocalText(text=t.text.strip(), x=x, y=y, rotation=_turn(local_angle),
+        out.append(LocalText(text=_clean(t.text), x=x, y=y, rotation=_turn(local_angle),
                              size=round(size_px * PT_PER_PX * 2) / 2,
                              scene=_box_start(anchor, angle, size_px, t.ascent or ASCENT),
                              anchor=anchor, item=t))
