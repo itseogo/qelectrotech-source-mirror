@@ -231,6 +231,45 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 		form->addRow(QString(), collection_note);
 	} else {
 		m_collection->setVisible(false);
+		m_pdf_extra_collections = new QCheckBox(
+				tr("Check company and user element collections"),
+				this);
+		m_pdf_extra_collections->setChecked(
+				settings.value(key(m_kind, "extra_collections"),
+					       true).toBool());
+		form->addRow(tr("Options:"), m_pdf_extra_collections);
+
+		m_pdf_link_reports = new QCheckBox(
+				tr("Link folio reports and chain by signal name"),
+				this);
+		m_pdf_link_reports->setChecked(
+				settings.value(key(m_kind, "link_reports"),
+					       true).toBool());
+		form->addRow(QString(), m_pdf_link_reports);
+
+		m_pdf_link_masters = new QCheckBox(
+				tr("Link coils and contacts (master/slave)"),
+				this);
+		m_pdf_link_masters->setChecked(
+				settings.value(key(m_kind, "link_masters"),
+					       true).toBool());
+		form->addRow(QString(), m_pdf_link_masters);
+
+		m_pdf_terminal_number_only = new QCheckBox(
+				tr("Terminals show their number only (split label)"),
+				this);
+		m_pdf_terminal_number_only->setChecked(
+				settings.value(key(m_kind, "terminal_number_only"),
+					       true).toBool());
+		form->addRow(QString(), m_pdf_terminal_number_only);
+
+		m_pdf_import_images = new QCheckBox(
+				tr("Import embedded raster images"),
+				this);
+		m_pdf_import_images->setChecked(
+				settings.value(key(m_kind, "import_images"),
+					       true).toBool());
+		form->addRow(QString(), m_pdf_import_images);
 	}
 
 	m_script = pathRow(this, form, tr("Import program:"), &script_button);
@@ -382,7 +421,8 @@ QStringList SplanImportDialog::arguments(const QString &script,
 					 bool pdf,
 					 Kind kind,
 					 bool collection,
-					 const QStringList &extra_elements)
+					 const QStringList &extra_elements,
+					 const QStringList &extra_flags)
 {
 	const QString from = kind == Kind::Wscad ? wscadProjectFolder(source)
 						 : source;
@@ -394,6 +434,10 @@ QStringList SplanImportDialog::arguments(const QString &script,
 			if (!dir.isEmpty())
 				args << QStringLiteral("--elements")
 				     << QDir::toNativeSeparators(dir);
+		}
+		for (const QString &flag : extra_flags) {
+			if (!flag.isEmpty())
+				args << flag;
 		}
 		return args;
 	}
@@ -577,8 +621,14 @@ void SplanImportDialog::updateButtons()
 	m_start->setEnabled(!running && missing.isEmpty());
 	m_close->setText(running ? tr("Cancel") : tr("Close"));
 	const QList<QWidget *> inputs{m_source, m_target, m_script, m_python,
-				      m_pdf, m_collection};
-	for (QWidget *w : inputs) w->setEnabled(!running);
+				      m_pdf, m_collection,
+				      m_pdf_extra_collections,
+				      m_pdf_link_reports,
+				      m_pdf_link_masters,
+				      m_pdf_terminal_number_only,
+				      m_pdf_import_images};
+	for (QWidget *w : inputs)
+		if (w) w->setEnabled(!running);
 }
 
 /**
@@ -757,6 +807,30 @@ void SplanImportDialog::start()
 	settings.setValue(key(m_kind, "pdf"), m_pdf->isChecked());
 	settings.setValue(key(m_kind, "keep_elements"),
 			  m_collection->isChecked());
+	QStringList pdf_elements;
+	QStringList pdf_flags;
+	if (m_kind == Kind::Pdf) {
+		const bool use_extra = !m_pdf_extra_collections
+				|| m_pdf_extra_collections->isChecked();
+		const bool link_rep = !m_pdf_link_reports
+				|| m_pdf_link_reports->isChecked();
+		const bool link_ms = !m_pdf_link_masters
+				|| m_pdf_link_masters->isChecked();
+		const bool term_num = m_pdf_terminal_number_only
+				&& m_pdf_terminal_number_only->isChecked();
+		const bool imp_img = !m_pdf_import_images
+				|| m_pdf_import_images->isChecked();
+		settings.setValue(key(m_kind, "extra_collections"), use_extra);
+		settings.setValue(key(m_kind, "link_reports"), link_rep);
+		settings.setValue(key(m_kind, "link_masters"), link_ms);
+		settings.setValue(key(m_kind, "terminal_number_only"), term_num);
+		settings.setValue(key(m_kind, "import_images"), imp_img);
+		if (use_extra) pdf_elements = configuredExtraElements();
+		if (!link_rep) pdf_flags << QStringLiteral("--no-report-links");
+		if (!link_ms) pdf_flags << QStringLiteral("--no-master-slave");
+		if (term_num) pdf_flags << QStringLiteral("--terminal-number-only");
+		if (!imp_img) pdf_flags << QStringLiteral("--no-images");
+	}
 
 	m_process = new QProcess(this);
 	m_process->setProcessEnvironment(importEnvironment());
@@ -780,8 +854,7 @@ void SplanImportDialog::start()
 				script, source, target,
 				m_pdf->isChecked(), m_kind,
 				m_collection->isChecked(),
-				m_kind == Kind::Pdf ? configuredExtraElements()
-						    : QStringList{});
+				pdf_elements, pdf_flags);
 	m_log->appendPlainText(QStringLiteral("> %1 %2").arg(
 				       QDir::toNativeSeparators(python),
 				       args.join(QLatin1Char(' '))));

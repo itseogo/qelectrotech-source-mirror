@@ -219,10 +219,14 @@ class TestSplanImportDialog : public QObject
 						QStringLiteral("C:/p/QET/plan.qet"),
 						true, D::Kind::Pdf, true,
 						{QStringLiteral("C:/company"),
-						 QStringLiteral("C:/custom")});
+						 QStringLiteral("C:/custom")},
+						{QStringLiteral("--terminal-number-only"),
+						 QStringLiteral("--no-images")});
 			QVERIFY(!args.contains(QStringLiteral("--pdf")));
 			QVERIFY(!args.contains(QStringLiteral("--collection")));
 			QCOMPARE(args.count(QStringLiteral("--elements")), 2);
+			QVERIFY(args.contains(QStringLiteral("--terminal-number-only")));
+			QVERIFY(args.contains(QStringLiteral("--no-images")));
 			int percent = 0;
 			QCOMPARE(D::progressText(QStringLiteral("PROGRESS 42 folio 3"),
 						 &percent, D::Kind::Pdf),

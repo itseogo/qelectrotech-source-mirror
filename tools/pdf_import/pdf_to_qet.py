@@ -40,6 +40,7 @@ Exit codes: 0 done, 1 the PDF or the collection cannot be read, 2 wrong
 arguments, 3 a PDF QElectroTech did not make. An error is one line on
 the standard error, "error: ...".
 """
+import base64
 import hashlib
 import html
 import math
@@ -243,9 +244,13 @@ class ImportPlan:
         self.folio_texts = {}   # folio -> texts of the folio placed there
         self.custom_titleblocks = {}  # folio -> unexplained cells from custom title block
         self.reports = []       # FolioReport records across all folios
+        self.masters = []       # (folio, ref, label) for master elements
+        self.slaves = []        # (folio, ref, [candidate labels]) for slave elements
+        self.images = {}        # folio -> [(x, y, size, b64_data)]
         self.counts = {"elements": 0, "project": 0, "conductors": 0, "shapes": 0,
                        "labels": 0, "element_texts": 0, "free_texts": 0, "wire_numbers": 0,
-                       "templates": 0, "title_fields": 0, "links": 0}
+                       "templates": 0, "title_fields": 0, "links": 0,
+                       "master_slave_links": 0, "images": 0}
 
     def custom(self, rel):
         return f"custom://{IMPORT_FOLDER}/{rel}"
@@ -361,8 +366,15 @@ class FolioBuilder:
     def element(self, m, record_number):
         record = self.index.records[record_number]
         ident = self._place(m, self._path_of(record))
-        self.texts(m, ident, record)
+        et = self.texts(m, ident, record)
         link = record.get("link_type", "simple")
+        if link == "master" and et is not None and et.label is not None:
+            self.plan.masters.append((self.folio, f"${ident}", et.label.text.strip()))
+        elif link == "slave":
+            cands = [T._clean(t.text) for t in m.texts
+                     if T.looks_like_label(T._clean(t.text))]
+            if cands:
+                self.plan.slaves.append((self.folio, f"${ident}", cands))
         if link in JOINING:
             # the PDF shows the drawing, not the type: an older definition
             # drawn alike may be "simple" and keep its terminals apart
@@ -391,10 +403,12 @@ class FolioBuilder:
                             None)
             sig_text = next((lt for lt in ltexts if _parse_report_ref([lt.text]) is None),
                             None)
+        term = next(iter(self.terms.get(id(m), {}).values()), None)
         self.plan.reports.append(
             FolioReport(folio=self.folio, ref=f"${ident}", link_type=link_type,
                         x=m.position[0], y=m.position[1], col=col, row=row,
-                        texts=raw_texts, ref_text=ref_text, sig_text=sig_text))
+                        texts=raw_texts, ref_text=ref_text, sig_text=sig_text,
+                        terminal=term))
 
     def project_element(self, m, terminals):
         if not m.local:
@@ -428,7 +442,7 @@ class FolioBuilder:
         (placed for @p m with the index @p record, None for an element of
         the project only), from the texts drawn with it."""
         if self.fr is None or (not m.texts and not (record and record.get("fields"))):
-            return
+            return None
         f, el = self.folio, f"${ident}"
         et = T.read(record, T.local_texts(m, self.fr))
         ops = self.plan.ops
@@ -480,6 +494,7 @@ class FolioBuilder:
                 self.kept.append((m, t))
                 self.plan.counts["element_texts"] += 1
         self.references += len(et.references)
+        return et
 
     def free_texts(self, m):
         """The texts of @p m, an element that is not placed: texts of the
@@ -841,6 +856,22 @@ def plan_page(plan, folio, content, index, matcher, finder, extra_roots=(), temp
         b._shape(s)
     b.page_texts(content, ps)
     b.title_block(ps, templates)
+    for im in content.images:
+        if not im.data or not im.width or not im.height:
+            continue
+        sc = [R.apply(fr.to_scene, *pt) for pt in im.corners]
+        xs, ys = [q[0] for q in sc], [q[1] for q in sc]
+        ix, iy, iw, ih = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+        if iw < 5 or ih < 5:
+            continue
+        cx, cy = ix + iw / 2, iy + ih / 2
+        if fr.titleblock and _within(fr.titleblock, cx, cy, slack=2.0):
+            continue
+        scale = iw / float(im.width)
+        plan.images.setdefault(folio, []).append(
+            (round(ix, 2), round(iy, 2), round(scale, 6),
+             base64.b64encode(im.data).decode("ascii")))
+        plan.counts["images"] += 1
     for q in ps.questions + pw.questions:
         b.q(q)
     if b.off_grid:
@@ -887,10 +918,10 @@ _REF_FOLIO_COL = re.compile(r"^/?(\d{1,3})[-./](\d{1,2})$")
 
 class FolioReport:
     __slots__ = ("folio", "ref", "link_type", "x", "y", "col", "row", "texts",
-                 "target", "signals", "ref_text", "sig_text")
+                 "target", "signals", "ref_text", "sig_text", "terminal")
 
     def __init__(self, folio, ref, link_type, x, y, col, row, texts,
-                 ref_text=None, sig_text=None):
+                 ref_text=None, sig_text=None, terminal=None):
         self.folio = folio
         self.ref = ref
         self.link_type = link_type
@@ -903,6 +934,7 @@ class FolioReport:
         self.signals = _report_signals(texts)
         self.ref_text = ref_text
         self.sig_text = sig_text
+        self.terminal = terminal
 
 
 def _grid_cell(fr, x, y):
@@ -1081,7 +1113,53 @@ def link_folio_reports(plan):
                 break
 
 
-def plan_of(source, index, extra_roots=()):
+def link_master_slave(plan):
+    """Link slave elements (contacts) to a uniquely matching master element
+    (coil) sharing the same BMK label."""
+    if not plan.masters or not plan.slaves:
+        return
+    by_label = {}
+    for folio, ref, label in plan.masters:
+        key = label.strip().lower()
+        if key:
+            by_label.setdefault(key, []).append((folio, ref))
+    for s_folio, s_ref, cands in plan.slaves:
+        matched = None
+        for cand in cands:
+            hits = by_label.get(cand.strip().lower(), ())
+            if len(hits) == 1:
+                matched = hits[0]
+                break
+        if matched is not None:
+            m_folio, m_ref = matched
+            plan.ops.append({"op": "link_elements", "folio": s_folio, "element": s_ref,
+                             "to_folio": m_folio, "to": m_ref})
+            plan.counts["master_slave_links"] += 1
+
+
+def apply_report_functions(plan):
+    """Set conductor 'function' on wires ending at folio reports that carry
+    a clean signal name, so QElectroTech's chained_reports (key='function')
+    can recognize and chain potentials automatically."""
+    term_count = {}
+    for op in plan.ops:
+        if op.get("op") == "add_conductor":
+            for ek, tk in (("from", "from_terminal"), ("to", "to_terminal")):
+                k = (op["folio"], op[ek], op[tk])
+                term_count[k] = term_count.get(k, 0) + 1
+    for rep in plan.reports:
+        if rep.terminal is None or rep.sig_text is None:
+            continue
+        if term_count.get((rep.folio, rep.ref, rep.terminal), 0) != 1:
+            continue
+        func = rep.sig_text.text.strip().strip("/").strip()
+        if len(func) >= 2:
+            plan.ops.append({"op": "set_conductor", "folio": rep.folio,
+                             "element": rep.ref, "terminal": rep.terminal,
+                             "property": "function", "value": func})
+
+
+def plan_of(source, index, extra_roots=(), link_reports=True, link_masters=True):
     """Reads the PDF @p source: (ImportPlan, seconds per page)."""
     doc = R.PdfDocument.open(source)
     R.check_creator(doc)
@@ -1103,7 +1181,11 @@ def plan_of(source, index, extra_roots=()):
         plan.ops.append({"op": "set_folio", "folio": folio, "property": "title",
                          "value": inferred_title})
         plan.counts["title_fields"] += 1
-    link_folio_reports(plan)
+    if link_reports:
+        link_folio_reports(plan)
+        apply_report_functions(plan)
+    if link_masters:
+        link_master_slave(plan)
     # Run all set_conductor operations after all add_conductor and link_elements
     # operations so linking reports never hits QElectroTech's potential-choice
     # dialog when two folios have different conductor styles/widths.
@@ -1220,25 +1302,67 @@ def set_text_sizes(target, plan):
     return done
 
 
-def set_report_formula(target, plan):
-    """When the PDF's folio report coordinates omit row letters (e.g.
-    '11-3', '21-2' instead of '11-A3'), set the project's default folio
-    report formula from '%f-%l%c' to '%f-%c' so QElectroTech displays
-    the same format as the original PDF."""
-    targets = [r.target for r in plan.reports if r.target is not None]
-    if not targets:
-        return False
-    without_row = sum(1 for _, tr, tc in targets if tr is None and tc is not None)
-    if without_row * 2 <= len(targets):
-        return False
+def set_project_options(target, plan, link_reports=True, terminal_number_only=False):
+    """Apply project-level XML options (report formula, chained reports key,
+    terminal labelling) to @p target."""
     with open(target, encoding="utf-8") as f:
         s = f.read()
-    updated = s.replace('<report label="%f-%l%c"/>', '<report label="%f-%c"/>', 1)
-    if updated == s:
-        return False
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(updated)
-    return True
+    updated = s
+    targets = [r.target for r in plan.reports if r.target is not None]
+    if targets:
+        without_row = sum(1 for _, tr, tc in targets if tr is None and tc is not None)
+        if without_row * 2 > len(targets):
+            updated = updated.replace('<report label="%f-%l%c"/>', '<report label="%f-%c"/>', 1)
+    if link_reports:
+        if "<chained_reports " in updated:
+            updated = re.sub(r'<chained_reports\b[^>]*/>',
+                             '<chained_reports enabled="true" key="function"/>',
+                             updated, count=1)
+        else:
+            updated = updated.replace("<newdiagrams>",
+                                      '<chained_reports enabled="true" key="function"/>\n    <newdiagrams>',
+                                      1)
+    if terminal_number_only:
+        if "<terminal_labelling " in updated:
+            updated = re.sub(r'<terminal_labelling\b[^>]*/>',
+                             '<terminal_labelling split="true" number_only="true"/>',
+                             updated, count=1)
+        else:
+            updated = updated.replace("<newdiagrams>",
+                                      '<terminal_labelling split="true" number_only="true"/>\n    <newdiagrams>',
+                                      1)
+    if updated != s:
+        with open(target, "w", encoding="utf-8", newline="\n") as f:
+            f.write(updated)
+
+
+def embed_images(target, plan):
+    """Insert non-titleblock JPEG images collected from the PDF into their
+    respective <diagram> elements in @p target."""
+    if not plan.images:
+        return 0
+    with open(target, encoding="utf-8") as f:
+        s = f.read()
+    parts = re.split(r"(</diagram>)", s)
+    folio, inserted = 0, 0
+    for k in range(0, len(parts) - 1, 2):
+        imgs = plan.images.get(folio)
+        if imgs:
+            nodes = []
+            for ix, iy, scale, b64 in imgs:
+                uid = "{" + str(_uuid.uuid5(_NS, f"img/{folio}/{ix}/{iy}/{len(b64)}")) + "}"
+                nodes.append(
+                    f'            <image is_movable="1" rotation="0" size="{scale:g}" '
+                    f'uuid="{uid}" x="{_num(ix)}" y="{_num(iy)}" z="0">{b64}</image>'
+                )
+                inserted += 1
+            block = "        <images>\n" + "\n".join(nodes) + "\n        </images>\n    "
+            parts[k] = parts[k] + block
+        folio += 1
+    if inserted:
+        with open(target, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(parts))
+    return inserted
 
 
 def _describe(op):
@@ -1326,7 +1450,8 @@ def write_attached(doc, target):
     return name
 
 
-def convert(source, target, extra=(), cache=None):
+def convert(source, target, extra=(), cache=None, link_reports=True,
+            link_masters=True, terminal_number_only=False, import_images=True):
     _progress(2, "read")
     doc = R.PdfDocument.open(source)
     R.check_creator(doc)
@@ -1337,7 +1462,8 @@ def convert(source, target, extra=(), cache=None):
     index, roots = load_index(extra, cache)
     _progress(35, "folios")
     t = time.time()
-    plan = plan_of(source, index, [(p, r) for p, r in roots if p != "common://"])
+    plan = plan_of(source, index, [(p, r) for p, r in roots if p != "common://"],
+                   link_reports=link_reports, link_masters=link_masters)
     print(f"read: {plan.folios} folios in {time.time() - t:.1f} s, {len(plan.ops)} operations",
           flush=True)
     _progress(80, "write")
@@ -1349,7 +1475,10 @@ def convert(source, target, extra=(), cache=None):
     if sized != len(plan.text_sizes):
         plan.questions.append(f"{len(plan.text_sizes) - sized} texts of the folio were not "
                               f"found again in the project: they keep the folio's text size")
-    set_report_formula(target, plan)
+    set_project_options(target, plan, link_reports=link_reports,
+                        terminal_number_only=terminal_number_only)
+    if import_images:
+        embed_images(target, plan)
     write_questions(questions_path(target), source, plan)
     _progress(100, "done")
     return target
@@ -1358,6 +1487,7 @@ def convert(source, target, extra=(), cache=None):
 def main(argv):
     argv = list(argv)
     extra, cache = [], None
+    link_reports, link_masters, terminal_number_only, import_images = True, True, False, True
     while "--elements" in argv:
         k = argv.index("--elements")
         if k + 1 >= len(argv):
@@ -1370,6 +1500,18 @@ def main(argv):
             return _error("--index-cache needs a file", 2)
         cache = argv[k + 1]
         del argv[k:k + 2]
+    for flag in ("--no-report-links", "--no-master-slave",
+                 "--terminal-number-only", "--no-images"):
+        while flag in argv:
+            argv.remove(flag)
+            if flag == "--no-report-links":
+                link_reports = False
+            elif flag == "--no-master-slave":
+                link_masters = False
+            elif flag == "--terminal-number-only":
+                terminal_number_only = True
+            elif flag == "--no-images":
+                import_images = False
     unknown = [a for a in argv if a.startswith("--")]
     if unknown:
         return _error(f"unknown option {unknown[0]}", 2)
@@ -1381,8 +1523,17 @@ def main(argv):
         return 2
     source = args[0]
     target = args[1] if len(args) > 1 else default_target(source)
+    opts = {}
+    if not link_reports:
+        opts["link_reports"] = False
+    if not link_masters:
+        opts["link_masters"] = False
+    if terminal_number_only:
+        opts["terminal_number_only"] = True
+    if not import_images:
+        opts["import_images"] = False
     try:
-        result = convert(source, target, extra, cache)
+        result = convert(source, target, extra, cache, **opts)
     except R.NotQElectroTechError as e:
         return _error(e, 3)
     except (MemoryError, RecursionError) as e:

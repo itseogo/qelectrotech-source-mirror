@@ -85,7 +85,8 @@ class SplanImportDialog : public QDialog
 					     bool pdf,
 					     Kind kind = Kind::Splan,
 					     bool collection = false,
-					     const QStringList &extra_elements = {});
+					     const QStringList &extra_elements = {},
+					     const QStringList &extra_flags = {});
 		/// the path after "done: " in the program's output, or empty
 		static QString resultFromOutput(const QString &output);
 		/// the text for a progress line "PROGRESS <percent> <step>" of the
@@ -119,6 +120,11 @@ class SplanImportDialog : public QDialog
 		QLineEdit *m_python = nullptr;
 		QCheckBox *m_pdf = nullptr;
 		QCheckBox *m_collection = nullptr;	///< off: elements only in the project
+		QCheckBox *m_pdf_extra_collections = nullptr;
+		QCheckBox *m_pdf_link_reports = nullptr;
+		QCheckBox *m_pdf_link_masters = nullptr;
+		QCheckBox *m_pdf_terminal_number_only = nullptr;
+		QCheckBox *m_pdf_import_images = nullptr;
 		QLabel *m_status = nullptr;
 		QPlainTextEdit *m_log = nullptr;
 		QProgressBar *m_progress = nullptr;
