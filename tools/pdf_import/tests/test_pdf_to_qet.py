@@ -96,6 +96,44 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertOneLineError(err, "not made by QElectroTech", "LibreOffice Draw")
 
+    def test_other_creator_allow_generic(self):
+        # Portrait sheet carrying a landscape schematic with 10 columns,
+        # top header strip (x=32..42), bottom title block (x=523..573),
+        # two device boxes joined by a wire, and a readable label.
+        ops = [
+            "32 20 m 32 822 l S",
+            "42 20 m 42 822 l S",
+            "523 20 m 523 822 l S",
+            "573 20 m 573 822 l S",
+            "32 20 m 573 20 l S",
+            "32 822 m 573 822 l S",
+        ]
+        for k in range(11):
+            y = 20 + k * 80.2
+            ops.append(f"32 {y:.1f} m 42 {y:.1f} l S")
+        # Two small device boxes inside the drawing area + wire between them
+        ops += [
+            "120 150 20 20 re S",
+            "120 300 20 20 re S",
+            "130 170 m 130 300 l S",
+        ]
+        path = self.pdf(minipdf.build("\n".join(ops).encode("ascii"),
+                                      media=(0, 0, 595, 842),
+                                      creator="PDFCreator"))
+        target = os.path.join(self.dir, "generic.qet")
+        code, out, err = self.run_main(path, target, "--allow-generic")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertIn("done:", out)
+        self.assertTrue(os.path.isfile(target))
+        self.assertTrue(os.path.isfile(P.questions_path(target)))
+        with open(target, encoding="utf-8") as f:
+            xml = f.read()
+        self.assertIn('cols="10"', xml)
+        self.assertIn('displayAt="bottom"', xml)
+        self.assertIn('<conductor ', xml)
+        self.assertIn('embed://import/generic_pdf/dev_', xml)
+
     def test_collection_missing(self):
         path = self.pdf(minipdf.build(minipdf.folio()))
         code, _, err = self.run_main(path, os.path.join(self.dir, "out.qet"))

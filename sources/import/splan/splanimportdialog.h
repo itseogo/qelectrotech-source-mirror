@@ -125,6 +125,7 @@ class SplanImportDialog : public QDialog
 		QCheckBox *m_pdf_link_masters = nullptr;
 		QCheckBox *m_pdf_terminal_number_only = nullptr;
 		QCheckBox *m_pdf_import_images = nullptr;
+		QCheckBox *m_pdf_allow_generic = nullptr;
 		QLabel *m_status = nullptr;
 		QPlainTextEdit *m_log = nullptr;
 		QProgressBar *m_progress = nullptr;
