@@ -58,6 +58,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 
 import pdf_reader as R                           # noqa: E402
 import frame as F                                # noqa: E402
+import generic_pdf as GP                         # noqa: E402
 import symbol_index as SI                        # noqa: E402
 import symbol_match as M                         # noqa: E402
 import texts as T                                # noqa: E402
@@ -1451,10 +1452,17 @@ def write_attached(doc, target):
 
 
 def convert(source, target, extra=(), cache=None, link_reports=True,
-            link_masters=True, terminal_number_only=False, import_images=True):
+            link_masters=True, terminal_number_only=False, import_images=True,
+            allow_generic=False):
     _progress(2, "read")
     doc = R.PdfDocument.open(source)
-    R.check_creator(doc)
+    try:
+        R.check_creator(doc)
+    except R.NotQElectroTechError:
+        if not allow_generic:
+            raise
+        print("creator: not QElectroTech; using generic vector PDF fallback", flush=True)
+        return GP.convert(doc, source, target, progress=_progress)
     if write_attached(doc, target):
         _progress(100, "done")
         return target
@@ -1488,6 +1496,7 @@ def main(argv):
     argv = list(argv)
     extra, cache = [], None
     link_reports, link_masters, terminal_number_only, import_images = True, True, False, True
+    allow_generic = False
     while "--elements" in argv:
         k = argv.index("--elements")
         if k + 1 >= len(argv):
@@ -1501,7 +1510,7 @@ def main(argv):
         cache = argv[k + 1]
         del argv[k:k + 2]
     for flag in ("--no-report-links", "--no-master-slave",
-                 "--terminal-number-only", "--no-images"):
+                 "--terminal-number-only", "--no-images", "--allow-generic"):
         while flag in argv:
             argv.remove(flag)
             if flag == "--no-report-links":
@@ -1512,6 +1521,8 @@ def main(argv):
                 terminal_number_only = True
             elif flag == "--no-images":
                 import_images = False
+            elif flag == "--allow-generic":
+                allow_generic = True
     unknown = [a for a in argv if a.startswith("--")]
     if unknown:
         return _error(f"unknown option {unknown[0]}", 2)
@@ -1532,6 +1543,8 @@ def main(argv):
         opts["terminal_number_only"] = True
     if not import_images:
         opts["import_images"] = False
+    if allow_generic:
+        opts["allow_generic"] = True
     try:
         result = convert(source, target, extra, cache, **opts)
     except R.NotQElectroTechError as e:

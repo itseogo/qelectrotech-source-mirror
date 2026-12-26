@@ -270,6 +270,14 @@ SplanImportDialog::SplanImportDialog(QWidget *parent, Kind kind) :
 				settings.value(key(m_kind, "import_images"),
 					       true).toBool());
 		form->addRow(QString(), m_pdf_import_images);
+
+		m_pdf_allow_generic = new QCheckBox(
+				tr("Import non-QElectroTech vector PDFs (fallback)"),
+				this);
+		m_pdf_allow_generic->setChecked(
+				settings.value(key(m_kind, "allow_generic"),
+					       true).toBool());
+		form->addRow(QString(), m_pdf_allow_generic);
 	}
 
 	m_script = pathRow(this, form, tr("Import program:"), &script_button);
@@ -820,16 +828,20 @@ void SplanImportDialog::start()
 				&& m_pdf_terminal_number_only->isChecked();
 		const bool imp_img = !m_pdf_import_images
 				|| m_pdf_import_images->isChecked();
+		const bool allow_gen = !m_pdf_allow_generic
+				|| m_pdf_allow_generic->isChecked();
 		settings.setValue(key(m_kind, "extra_collections"), use_extra);
 		settings.setValue(key(m_kind, "link_reports"), link_rep);
 		settings.setValue(key(m_kind, "link_masters"), link_ms);
 		settings.setValue(key(m_kind, "terminal_number_only"), term_num);
 		settings.setValue(key(m_kind, "import_images"), imp_img);
+		settings.setValue(key(m_kind, "allow_generic"), allow_gen);
 		if (use_extra) pdf_elements = configuredExtraElements();
 		if (!link_rep) pdf_flags << QStringLiteral("--no-report-links");
 		if (!link_ms) pdf_flags << QStringLiteral("--no-master-slave");
 		if (term_num) pdf_flags << QStringLiteral("--terminal-number-only");
 		if (!imp_img) pdf_flags << QStringLiteral("--no-images");
+		if (allow_gen) pdf_flags << QStringLiteral("--allow-generic");
 	}
 
 	m_process = new QProcess(this);
