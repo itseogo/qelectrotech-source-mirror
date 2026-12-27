@@ -1518,48 +1518,101 @@ void ElementArticlesWidget::materialFromFile(int block)
 	mergeMaterialListSuggestions();
 }
 
+namespace {
+	struct SharedMaterialCache {
+		QString path;
+		QDateTime mtime;
+		qint64 size = -1;
+		QHash<QString, MaterialRecord> by_designation;
+		QSet<QString> designation_keys;
+		QSet<QString> category_keys;
+		QStringList designations;
+		QStringList categories;
+
+		void clear()
+		{
+			by_designation.clear();
+			designation_keys.clear();
+			category_keys.clear();
+			designations.clear();
+			categories.clear();
+		}
+	};
+
+	SharedMaterialCache &sharedMaterialCache()
+	{
+		static SharedMaterialCache cache;
+		return cache;
+	}
+}
+
 /**
 	@brief ElementArticlesWidget::refreshMaterialCache
 	Reload the configured materials list only when its path, timestamp, or size changed.
+	Shared across widget instances so switching element selection never re-parses
+	large catalogues.
 */
 void ElementArticlesWidget::refreshMaterialCache() const
 {
+	SharedMaterialCache &cache = sharedMaterialCache();
 	QString path = MaterialList::configuredPath();
 	if (path.isEmpty()) {
 		path = MaterialList::defaultPath();
 	}
 	if (path.isEmpty()) {
-		m_material_cache_path.clear();
-		m_material_cache_mtime = QDateTime();
-		m_material_cache_size = -1;
-		m_material_cache = MaterialListData();
+		cache.path.clear();
+		cache.mtime = QDateTime();
+		cache.size = -1;
+		cache.clear();
 		return;
 	}
 
 	const QFileInfo fi(path);
 	if (!fi.exists() || !fi.isFile()) {
-		m_material_cache_path = path;
-		m_material_cache_mtime = QDateTime();
-		m_material_cache_size = -1;
-		m_material_cache = MaterialListData();
+		cache.path = path;
+		cache.mtime = QDateTime();
+		cache.size = -1;
+		cache.clear();
 		return;
 	}
 
-	if (path == m_material_cache_path
-			&& fi.lastModified() == m_material_cache_mtime
-			&& fi.size() == m_material_cache_size) {
+	if (path == cache.path
+			&& fi.lastModified() == cache.mtime
+			&& fi.size() == cache.size) {
 		return;
 	}
 
+	cache.clear();
 	MaterialListData data;
 	if (MaterialList::load(path, &data)) {
-		m_material_cache = data;
-	} else {
-		m_material_cache = MaterialListData();
+		cache.by_designation.reserve(data.records.size());
+		cache.designation_keys.reserve(data.records.size());
+		cache.designations.reserve(data.records.size());
+		for (const MaterialRecord &rec : std::as_const(data.records)) {
+			const QString desig = rec.value(QStringLiteral("designation")).trimmed();
+			if (!desig.isEmpty()) {
+				const QString key = desig.toLower();
+				if (!cache.designation_keys.contains(key)) {
+					cache.designation_keys.insert(key);
+					cache.by_designation.insert(key, rec);
+					cache.designations.append(desig);
+				}
+			}
+			const QString cat = rec.value(QStringLiteral("category")).trimmed();
+			if (!cat.isEmpty()) {
+				const QString key = cat.toLower();
+				if (!cache.category_keys.contains(key)) {
+					cache.category_keys.insert(key);
+					cache.categories.append(cat);
+				}
+			}
+		}
+		cache.designations.sort(Qt::CaseInsensitive);
+		cache.categories.sort(Qt::CaseInsensitive);
 	}
-	m_material_cache_path = path;
-	m_material_cache_mtime = fi.lastModified();
-	m_material_cache_size = fi.size();
+	cache.path = path;
+	cache.mtime = fi.lastModified();
+	cache.size = fi.size();
 }
 
 /**
@@ -1574,13 +1627,13 @@ bool ElementArticlesWidget::findMaterialByArticleNumber(const QString &article_n
 		return false;
 	}
 	refreshMaterialCache();
-	for (const MaterialRecord &rec : std::as_const(m_material_cache.records)) {
-		if (rec.value(QStringLiteral("designation")).trimmed().compare(target, Qt::CaseInsensitive) == 0) {
-			if (out) {
-				*out = rec;
-			}
-			return true;
+	const SharedMaterialCache &cache = sharedMaterialCache();
+	const auto it = cache.by_designation.constFind(target.toLower());
+	if (it != cache.by_designation.constEnd()) {
+		if (out) {
+			*out = it.value();
 		}
+		return true;
 	}
 	return false;
 }
@@ -1612,42 +1665,46 @@ void ElementArticlesWidget::autoFillFromArticleNumber(int block,
 void ElementArticlesWidget::mergeMaterialListSuggestions()
 {
 	refreshMaterialCache();
-	if (m_material_cache.records.isEmpty()) {
+	const SharedMaterialCache &cache = sharedMaterialCache();
+	if (cache.designations.isEmpty() && cache.categories.isEmpty()) {
 		return;
 	}
 
-	QStringList material_designations;
-	QStringList material_categories;
-	for (const MaterialRecord &rec : std::as_const(m_material_cache.records)) {
-		const QString desig = rec.value(QStringLiteral("designation")).trimmed();
-		if (!desig.isEmpty() && !material_designations.contains(desig, Qt::CaseInsensitive)) {
-			material_designations.append(desig);
-		}
-		const QString cat = rec.value(QStringLiteral("category")).trimmed();
-		if (!cat.isEmpty() && !material_categories.contains(cat, Qt::CaseInsensitive)) {
-			material_categories.append(cat);
-		}
-	}
-
-	auto mergeInto = [](ElementInfoPartWidget *part, const QStringList &extra) {
+	auto mergeInto = [](ElementInfoPartWidget *part,
+						const QStringList &extra,
+						const QSet<QString> &extra_keys) {
 		if (!part || extra.isEmpty()) {
 			return;
 		}
-		QStringList merged = part->suggestions();
-		for (const QString &val : extra) {
-			if (!merged.contains(val, Qt::CaseInsensitive)) {
-				merged.append(val);
+		const QStringList existing = part->suggestions();
+		if (existing.isEmpty()) {
+			part->setSuggestions(extra);
+			return;
+		}
+		QStringList added;
+		QSet<QString> seen;
+		for (const QString &val : existing) {
+			const QString key = val.toLower();
+			if (!extra_keys.contains(key) && !seen.contains(key)) {
+				seen.insert(key);
+				added.append(val);
 			}
 		}
+		if (added.isEmpty()) {
+			part->setSuggestions(extra);
+			return;
+		}
+		QStringList merged = extra;
+		merged.append(added);
 		merged.sort(Qt::CaseInsensitive);
 		part->setSuggestions(merged);
 	};
 
 	for (int block = 0; block < kBlockCount; ++block) {
 		mergeInto(partForKey(MaterialList::elementInfoKey(QStringLiteral("designation"), block)),
-				  material_designations);
+				  cache.designations, cache.designation_keys);
 		mergeInto(partForKey(MaterialList::elementInfoKey(QStringLiteral("category"), block)),
-				  material_categories);
+				  cache.categories, cache.category_keys);
 	}
 }
 
