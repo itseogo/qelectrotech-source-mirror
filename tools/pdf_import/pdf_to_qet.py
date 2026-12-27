@@ -92,7 +92,7 @@ def escape(text):
 def _clip(text):
     """A text of the PDF as a question quotes it: on one line, and cut
     after QUOTED characters, so a hostile PDF cannot fill the file."""
-    text = " ".join(text.split("\n"))
+    text = " ".join(text.replace("\t", " ").split("\n"))
     if len(text) <= QUOTED:
         return text
     return f"{text[:QUOTED]}... ({len(text)} characters)"
@@ -248,6 +248,7 @@ class ImportPlan:
         self.masters = []       # (folio, ref, label) for master elements
         self.slaves = []        # (folio, ref, [candidate labels]) for slave elements
         self.images = {}        # folio -> [(x, y, size, b64_data)]
+        self.dates = {}         # folio -> YYYYMMDD string for <diagram date="...">
         self.counts = {"elements": 0, "project": 0, "conductors": 0, "shapes": 0,
                        "labels": 0, "element_texts": 0, "free_texts": 0, "wire_numbers": 0,
                        "templates": 0, "title_fields": 0, "links": 0,
@@ -681,8 +682,13 @@ class FolioBuilder:
                     unread.append(f"folio \"{_clip(value)}\" set as written: it does not read as "
                                   f"the folio's number")
             elif key == "date":
-                unread.append(f"date \"{_clip(value)}\" not set: its form depends on the language "
-                              f"QElectroTech ran in")
+                ymd = _parse_folio_date(value)
+                if ymd:
+                    self.plan.dates[f] = ymd
+                    self.plan.counts["title_fields"] += 1
+                else:
+                    unread.append(f"date \"{_clip(value)}\" not set: its form depends on the "
+                                  f"language QElectroTech ran in")
             elif key not in TB.COMPUTED:
                 unread.append(f"{key} \"{_clip(value)}\" not set: the scripting API sets no field of "
                               f"the folio's own")
@@ -765,10 +771,48 @@ class FolioBuilder:
     def flush_conductor_props(self):
         """Emit set_conductor operations after all add_conductor calls on
         this folio so joining two branches never triggers QElectroTech's
-        potential-choice dialog and terminal wire counts are final."""
+        potential-choice dialog and terminal wire counts are final.
+
+        When both terminals of a wire carry multiple conductors, fall back to
+        any single-wire terminal in the same electrical potential (since
+        QetScriptApi::applyConductorProperties() applies to the whole
+        potential).
+        """
         f = self.folio
+        parent = {}
+
+        def find(k):
+            parent.setdefault(k, k)
+            while parent[k] != k:
+                parent[k] = parent[parent[k]]
+                k = parent[k]
+            return k
+
+        for _, a, b in self.built:
+            parent[find(a)] = find(b)
+        for ends in self.joins:
+            for k in ends[1:]:
+                parent[find(k)] = find(ends[0])
+        pot_single = {}
+        for _, a, b in self.built:
+            r = find(a)
+            if r not in pot_single:
+                for e in (a, b):
+                    if self.carried.get(e, 0) == 1:
+                        pot_single[r] = e
+                        break
+
+        emitted_pot_props = set()
         for w, ends, props in self.deferred_props:
             end = next((e for e in ends if self.carried.get(e, 0) == 1), None)
+            if end is None:
+                r = find(ends[0])
+                end = pot_single.get(r)
+                if end is not None:
+                    prop_key = (r, tuple(props))
+                    if prop_key in emitted_pot_props:
+                        continue
+                    emitted_pot_props.add(prop_key)
             if end is None:
                 self.q(f"wire from ({w.points[0][0]:.0f}, {w.points[0][1]:.0f}) to "
                        f"({w.points[-1][0]:.0f}, {w.points[-1][1]:.0f}): "
@@ -823,6 +867,23 @@ def _snap(v, within=None):
     within = GRID_SNAP if within is None else within
     g = round(v / GRID) * GRID
     return float(g) if abs(v - g) <= within else round(v, 2)
+
+
+def _parse_folio_date(raw):
+    """Parse unambiguous ISO (YYYY-MM-DD) or European dotted (DD.MM.YYYY)
+    folio dates into QET's XML YYYYMMDD format."""
+    s = (raw or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1970 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+    m = re.match(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$", s)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1970 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+    return None
 
 
 def _hex(rgb):
@@ -906,7 +967,7 @@ def plan_page(plan, folio, content, index, matcher, finder, extra_roots=(), temp
             + (", ..." if len(b.kept) > SHOWN else ""))
     if b.references:
         b.q(f"{b.references} texts of folio reports are not read: they show where the linked "
-            f"report stands, and cross references are not imported yet")
+            f"report stands")
     for key, what in LEFT_OUT.items():
         if ps.left.get(key):
             b.q(f"{len(ps.left[key])} paths left out: {what}")
@@ -1332,6 +1393,20 @@ def set_project_options(target, plan, link_reports=True, terminal_number_only=Fa
             updated = updated.replace("<newdiagrams>",
                                       '<terminal_labelling split="true" number_only="true"/>\n    <newdiagrams>',
                                       1)
+    if plan.dates:
+        parts = re.split(r"(<diagram\b[^>]*>)", updated)
+        folio = 0
+        for k in range(1, len(parts), 2):
+            ymd = plan.dates.get(folio)
+            if ymd:
+                tag = parts[k]
+                if re.search(r'\bdate="[^"]*"', tag):
+                    tag = re.sub(r'\bdate="[^"]*"', f'date="{ymd}"', tag, count=1)
+                else:
+                    tag = tag[:-1] + f' date="{ymd}">'
+                parts[k] = tag
+            folio += 1
+        updated = "".join(parts)
     if updated != s:
         with open(target, "w", encoding="utf-8", newline="\n") as f:
             f.write(updated)
@@ -1389,8 +1464,7 @@ def write_questions(path, source, plan):
          f"collection, {c['title_fields']} fields set"
          + (f"  ·  Folio reports: {c['links']} linked pairs" if plan.reports else ""),
          "", "The import could not derive these points unambiguously from the PDF. The",
-         "assumption named is what the QElectroTech project shows; please check it there.",
-         "Master/slave cross references are not imported yet.", ""]
+         "assumption named is what the QElectroTech project shows; please check it there.", ""]
     z += ["- " + q for q in plan.questions]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(z) + "\n")

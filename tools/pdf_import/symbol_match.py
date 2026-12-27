@@ -663,6 +663,15 @@ class Matcher:
                                           texts=[], local=local,
                                           note="matched from page coordinates"))
                 continue
+            # A single simple straight line or rectangle in page coordinates
+            # that matched no collection symbol (e.g. cabinet ruler ticks,
+            # mounting-plate outlines, DIN rail lines) belongs in free shapes
+            # rather than generating thousands of project-only .elmt files.
+            if (len(members) == 1 and len(subpaths) == 1
+                    and len(subpaths[0][1]) <= 4
+                    and not any(s[0] == "C" for s in subpaths[0][1])):
+                out.left["shapes"].extend(members)
+                continue
             # a comparison on samples found nothing right on the examples
             # and one false element: such a group stays the project's own
             pos = (box[0], box[1])
