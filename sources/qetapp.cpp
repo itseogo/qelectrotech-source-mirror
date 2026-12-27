@@ -42,6 +42,7 @@
 #include "titleblock/templatescollection.h"
 #include "titleblocktemplate.h"
 #include "ui/aboutqetdialog.h"
+#include "ui/elementarticleswidget.h"
 #include "ui/configpage/generalconfigurationpage.h"
 #include "ui/configpage/shortcutsconfigpage.h"
 #include "ui/configpage/gesturesconfigpage.h"
@@ -146,6 +147,7 @@ QETApp::QETApp() :
 		std::exit(EXIT_SUCCESS);
 	}
 	initConfiguration();
+	ElementArticlesWidget::preloadMaterialCacheAsync();
 	initLanguage();
 	initIconTheme();
 	QET::Icons::initIcons();

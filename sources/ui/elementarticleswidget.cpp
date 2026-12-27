@@ -41,9 +41,13 @@
 #include <QCursor>
 #include <QDialog>
 #include <QFileInfo>
+#include <QFuture>
 #include <QHash>
 #include <QMenu>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPointer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QMessageBox>
 #include <QDockWidget>
 #include <QFrame>
@@ -1519,7 +1523,7 @@ void ElementArticlesWidget::materialFromFile(int block)
 }
 
 namespace {
-	struct SharedMaterialCache {
+	struct SharedMaterialCacheData {
 		QString path;
 		QDateTime mtime;
 		qint64 size = -1;
@@ -1528,22 +1532,169 @@ namespace {
 		QSet<QString> category_keys;
 		QStringList designations;
 		QStringList categories;
-
-		void clear()
-		{
-			by_designation.clear();
-			designation_keys.clear();
-			category_keys.clear();
-			designations.clear();
-			categories.clear();
-		}
 	};
 
-	SharedMaterialCache &sharedMaterialCache()
+	struct SharedMaterialCacheState {
+		QMutex mutex;
+		SharedMaterialCacheData data;
+		QString loading_path;
+		QDateTime loading_mtime;
+		qint64 loading_size = -1;
+		QFuture<void> loading_future;
+	};
+
+	SharedMaterialCacheState &sharedMaterialCacheState()
 	{
-		static SharedMaterialCache cache;
-		return cache;
+		static SharedMaterialCacheState state;
+		return state;
 	}
+
+	QString resolvedMaterialListPath()
+	{
+		QString path = MaterialList::configuredPath();
+		if (path.isEmpty()) {
+			path = MaterialList::defaultPath();
+		}
+		return path;
+	}
+
+	SharedMaterialCacheData buildMaterialCacheData(const QString &path,
+												   const QDateTime &mtime,
+												   qint64 size)
+	{
+		SharedMaterialCacheData out;
+		out.path = path;
+		out.mtime = mtime;
+		out.size = size;
+		MaterialListData data;
+		if (MaterialList::load(path, &data)) {
+			out.by_designation.reserve(data.records.size());
+			out.designation_keys.reserve(data.records.size());
+			out.designations.reserve(data.records.size());
+			for (const MaterialRecord &rec : std::as_const(data.records)) {
+				const QString desig = rec.value(QStringLiteral("designation")).trimmed();
+				if (!desig.isEmpty()) {
+					const QString key = desig.toLower();
+					if (!out.designation_keys.contains(key)) {
+						out.designation_keys.insert(key);
+						out.by_designation.insert(key, rec);
+						out.designations.append(desig);
+					}
+				}
+				const QString cat = rec.value(QStringLiteral("category")).trimmed();
+				if (!cat.isEmpty()) {
+					const QString key = cat.toLower();
+					if (!out.category_keys.contains(key)) {
+						out.category_keys.insert(key);
+						out.categories.append(cat);
+					}
+				}
+			}
+			out.designations.sort(Qt::CaseInsensitive);
+			out.categories.sort(Qt::CaseInsensitive);
+		}
+		return out;
+	}
+
+	SharedMaterialCacheData snapshotMaterialCache()
+	{
+		SharedMaterialCacheState &state = sharedMaterialCacheState();
+		const QString path = resolvedMaterialListPath();
+		if (path.isEmpty()) {
+			QMutexLocker locker(&state.mutex);
+			state.data = SharedMaterialCacheData();
+			return state.data;
+		}
+
+		const QFileInfo fi(path);
+		if (!fi.exists() || !fi.isFile()) {
+			QMutexLocker locker(&state.mutex);
+			state.data = SharedMaterialCacheData();
+			state.data.path = path;
+			return state.data;
+		}
+
+		const QDateTime mtime = fi.lastModified();
+		const qint64 size = fi.size();
+
+		QFuture<void> in_flight;
+		{
+			QMutexLocker locker(&state.mutex);
+			if (state.data.path == path
+					&& state.data.mtime == mtime
+					&& state.data.size == size) {
+				return state.data;
+			}
+			if (state.loading_future.isRunning()
+					&& state.loading_path == path
+					&& state.loading_mtime == mtime
+					&& state.loading_size == size) {
+				in_flight = state.loading_future;
+			}
+		}
+
+		if (in_flight.isRunning()) {
+			in_flight.waitForFinished();
+			QMutexLocker locker(&state.mutex);
+			if (state.data.path == path
+					&& state.data.mtime == mtime
+					&& state.data.size == size) {
+				return state.data;
+			}
+		}
+
+		SharedMaterialCacheData built = buildMaterialCacheData(path, mtime, size);
+		QMutexLocker locker(&state.mutex);
+		state.data = built;
+		return built;
+	}
+}
+
+/**
+	@brief ElementArticlesWidget::preloadMaterialCacheAsync
+	Warm the shared material catalogue cache on a worker thread so the first
+	element selection in a session does not block the UI thread.
+*/
+void ElementArticlesWidget::preloadMaterialCacheAsync()
+{
+	const QString path = resolvedMaterialListPath();
+	if (path.isEmpty()) {
+		return;
+	}
+	const QFileInfo fi(path);
+	if (!fi.exists() || !fi.isFile()) {
+		return;
+	}
+	const QDateTime mtime = fi.lastModified();
+	const qint64 size = fi.size();
+
+	SharedMaterialCacheState &state = sharedMaterialCacheState();
+	QMutexLocker locker(&state.mutex);
+	if (state.data.path == path
+			&& state.data.mtime == mtime
+			&& state.data.size == size) {
+		return;
+	}
+	if (state.loading_future.isRunning()
+			&& state.loading_path == path
+			&& state.loading_mtime == mtime
+			&& state.loading_size == size) {
+		return;
+	}
+
+	state.loading_path = path;
+	state.loading_mtime = mtime;
+	state.loading_size = size;
+	state.loading_future = QtConcurrent::run([path, mtime, size]() {
+		SharedMaterialCacheData built = buildMaterialCacheData(path, mtime, size);
+		SharedMaterialCacheState &s = sharedMaterialCacheState();
+		QMutexLocker inner_locker(&s.mutex);
+		if (s.loading_path == path
+				&& s.loading_mtime == mtime
+				&& s.loading_size == size) {
+			s.data = std::move(built);
+		}
+	});
 }
 
 /**
@@ -1554,65 +1705,7 @@ namespace {
 */
 void ElementArticlesWidget::refreshMaterialCache() const
 {
-	SharedMaterialCache &cache = sharedMaterialCache();
-	QString path = MaterialList::configuredPath();
-	if (path.isEmpty()) {
-		path = MaterialList::defaultPath();
-	}
-	if (path.isEmpty()) {
-		cache.path.clear();
-		cache.mtime = QDateTime();
-		cache.size = -1;
-		cache.clear();
-		return;
-	}
-
-	const QFileInfo fi(path);
-	if (!fi.exists() || !fi.isFile()) {
-		cache.path = path;
-		cache.mtime = QDateTime();
-		cache.size = -1;
-		cache.clear();
-		return;
-	}
-
-	if (path == cache.path
-			&& fi.lastModified() == cache.mtime
-			&& fi.size() == cache.size) {
-		return;
-	}
-
-	cache.clear();
-	MaterialListData data;
-	if (MaterialList::load(path, &data)) {
-		cache.by_designation.reserve(data.records.size());
-		cache.designation_keys.reserve(data.records.size());
-		cache.designations.reserve(data.records.size());
-		for (const MaterialRecord &rec : std::as_const(data.records)) {
-			const QString desig = rec.value(QStringLiteral("designation")).trimmed();
-			if (!desig.isEmpty()) {
-				const QString key = desig.toLower();
-				if (!cache.designation_keys.contains(key)) {
-					cache.designation_keys.insert(key);
-					cache.by_designation.insert(key, rec);
-					cache.designations.append(desig);
-				}
-			}
-			const QString cat = rec.value(QStringLiteral("category")).trimmed();
-			if (!cat.isEmpty()) {
-				const QString key = cat.toLower();
-				if (!cache.category_keys.contains(key)) {
-					cache.category_keys.insert(key);
-					cache.categories.append(cat);
-				}
-			}
-		}
-		cache.designations.sort(Qt::CaseInsensitive);
-		cache.categories.sort(Qt::CaseInsensitive);
-	}
-	cache.path = path;
-	cache.mtime = fi.lastModified();
-	cache.size = fi.size();
+	(void)snapshotMaterialCache();
 }
 
 /**
@@ -1626,8 +1719,7 @@ bool ElementArticlesWidget::findMaterialByArticleNumber(const QString &article_n
 	if (target.isEmpty()) {
 		return false;
 	}
-	refreshMaterialCache();
-	const SharedMaterialCache &cache = sharedMaterialCache();
+	const SharedMaterialCacheData cache = snapshotMaterialCache();
 	const auto it = cache.by_designation.constFind(target.toLower());
 	if (it != cache.by_designation.constEnd()) {
 		if (out) {
@@ -1664,8 +1756,7 @@ void ElementArticlesWidget::autoFillFromArticleNumber(int block,
 */
 void ElementArticlesWidget::mergeMaterialListSuggestions()
 {
-	refreshMaterialCache();
-	const SharedMaterialCache &cache = sharedMaterialCache();
+	const SharedMaterialCacheData cache = snapshotMaterialCache();
 	if (cache.designations.isEmpty() && cache.categories.isEmpty()) {
 		return;
 	}

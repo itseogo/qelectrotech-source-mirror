@@ -60,6 +60,7 @@ class ElementArticlesWidget : public AbstractElementPropertiesEditorWidget
 		~ElementArticlesWidget() override;
 
 		static QStringList managedKeys();
+		static void preloadMaterialCacheAsync();
 
 		void setElement(Element *element) override;
 		void setElements(const QList<Element *> &elements);
