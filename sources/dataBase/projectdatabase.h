@@ -886,6 +886,10 @@ class projectDataBase : public QObject
 			//The rows of conductor_properties, to write only what changes
 		QHash<QUuid, QHash<QString, QString>> m_conductor_attributes;
 		QSet<QUuid> m_dirty_conductor_properties;
+		QSet<QUuid> m_dirty_element_placements;
+		QSet<QUuid> m_dirty_conductor_layouts;
+		QSet<QUuid> m_dirty_conductor_paths;
+		QSet<QUuid> m_dirty_conductor_routed;
 		QHash<QUuid, ConductorLayout> m_conductor_layouts;
 		QHash<QUuid, ConductorPath> m_conductor_paths;
 			/// The saved paths of wires routed automatically (conductor_routed)
@@ -922,6 +926,7 @@ class projectDataBase : public QObject
 		};
 		PrefillTally m_prefill_tally[3];
 		void flushConductorProperties();
+		void flushGeometry();
 		QMultiHash<QUuid, QPointer<Conductor>> m_placed_conductors;
 		bool storeConductorProperties(const QUuid &conductor, const ConductorProperties &properties);
 		void placeConductor(Conductor *conductor);

@@ -371,6 +371,10 @@ void projectDataBase::loadCaches()
 		}
 	}
 	m_dirty_conductor_properties.clear();
+	m_dirty_element_placements.clear();
+	m_dirty_conductor_layouts.clear();
+	m_dirty_conductor_paths.clear();
+	m_dirty_conductor_routed.clear();
 
 	m_conductor_layouts.clear();
 	if (query.exec(QStringLiteral("SELECT conductor_uuid, x, y, freeze_label, text_x, text_y, text_rotation "

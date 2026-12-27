@@ -6940,32 +6940,10 @@ bool projectDataBase::storeElementPlacement(const QUuid &element, const ElementP
 	auto known = m_element_placements.constFind(element);
 	if (known != m_element_placements.constEnd() && *known == placement) return false;
 	m_element_placements.insert(element, placement);
-
-	const QString uuid = element.toString();
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM element_placement WHERE element_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), uuid);
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::storeElementPlacement remove error : " << remove.lastError();
-	}
-	QSqlQuery insert(m_data_base);
-	insert.prepare(QStringLiteral(
-			"INSERT INTO element_placement (element_uuid, type, x, y, rotation, horizontal_mirror, vertical_mirror, z, "
-			"centre_x, centre_y) VALUES (:uuid, :type, :x, :y, :rot, :hm, :vm, :z, :cx, :cy)"));
-	insert.bindValue(QStringLiteral(":uuid"), uuid);
-	insert.bindValue(QStringLiteral(":type"), placement.type);
-	insert.bindValue(QStringLiteral(":x"), placement.x);
-	insert.bindValue(QStringLiteral(":y"), placement.y);
-	insert.bindValue(QStringLiteral(":rot"), placement.rotation);
-	insert.bindValue(QStringLiteral(":hm"), placement.horizontal_mirror ? 1 : 0);
-	insert.bindValue(QStringLiteral(":vm"), placement.vertical_mirror ? 1 : 0);
-	insert.bindValue(QStringLiteral(":z"), placement.z);
-	const QVariant no_centre(QMetaType::fromType<double>());
-	insert.bindValue(QStringLiteral(":cx"), placement.centre ? QVariant(placement.centre->x()) : no_centre);
-	insert.bindValue(QStringLiteral(":cy"), placement.centre ? QVariant(placement.centre->y()) : no_centre);
-	if (!insert.exec()) {
-		qDebug() << "projectDataBase::storeElementPlacement insert error : " << insert.lastError();
-	}
+		//The row is written by the next flushGeometry(): dragging a symbol
+		//fires xChanged and yChanged on every step, and writing each step
+		//to a .qetz SQLite file stalls the UI thread.
+	m_dirty_element_placements.insert(element);
 	return true;
 }
 
@@ -6976,12 +6954,7 @@ bool projectDataBase::storeElementPlacement(const QUuid &element, const ElementP
 void projectDataBase::forgetElementPlacement(const QUuid &element)
 {
 	if (!m_element_placements.remove(element)) return;
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM element_placement WHERE element_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), element.toString());
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::forgetElementPlacement error : " << remove.lastError();
-	}
+	m_dirty_element_placements.insert(element);
 }
 
 /**
@@ -8293,28 +8266,7 @@ bool projectDataBase::storeConductorLayout(const QUuid &conductor, const Conduct
 	auto known = m_conductor_layouts.constFind(conductor);
 	if (known != m_conductor_layouts.constEnd() && *known == layout) return false;
 	m_conductor_layouts.insert(conductor, layout);
-
-	const QString uuid = conductor.toString();
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM conductor_layout WHERE conductor_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), uuid);
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::storeConductorLayout remove error : " << remove.lastError();
-	}
-	QSqlQuery insert(m_data_base);
-	insert.prepare(QStringLiteral(
-			"INSERT INTO conductor_layout (conductor_uuid, x, y, freeze_label, text_x, text_y, text_rotation) "
-			"VALUES (:uuid, :x, :y, :freeze, :tx, :ty, :rot)"));
-	insert.bindValue(QStringLiteral(":uuid"), uuid);
-	insert.bindValue(QStringLiteral(":x"), layout.x);
-	insert.bindValue(QStringLiteral(":y"), layout.y);
-	insert.bindValue(QStringLiteral(":freeze"), layout.freeze_label ? 1 : 0);
-	insert.bindValue(QStringLiteral(":tx"), layout.text_pos ? QVariant(layout.text_pos->x()) : QVariant(QMetaType(QMetaType::Double)));
-	insert.bindValue(QStringLiteral(":ty"), layout.text_pos ? QVariant(layout.text_pos->y()) : QVariant(QMetaType(QMetaType::Double)));
-	insert.bindValue(QStringLiteral(":rot"), layout.text_rotation ? QVariant(*layout.text_rotation) : QVariant(QMetaType(QMetaType::Double)));
-	if (!insert.exec()) {
-		qDebug() << "projectDataBase::storeConductorLayout insert error : " << insert.lastError();
-	}
+	m_dirty_conductor_layouts.insert(conductor);
 	return true;
 }
 
@@ -8325,12 +8277,7 @@ bool projectDataBase::storeConductorLayout(const QUuid &conductor, const Conduct
 void projectDataBase::forgetConductorLayout(const QUuid &conductor)
 {
 	if (!m_conductor_layouts.remove(conductor)) return;
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM conductor_layout WHERE conductor_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), conductor.toString());
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::forgetConductorLayout error : " << remove.lastError();
-	}
+	m_dirty_conductor_layouts.insert(conductor);
 }
 
 /**
@@ -8360,27 +8307,7 @@ bool projectDataBase::storeConductorPath(const QUuid &conductor, const Conductor
 		return true;
 	}
 	m_conductor_paths.insert(conductor, path);
-
-	const QString uuid = conductor.toString();
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM conductor_path WHERE conductor_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), uuid);
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::storeConductorPath remove error : " << remove.lastError();
-	}
-	QSqlQuery insert(m_data_base);
-	insert.prepare(QStringLiteral(
-			"INSERT INTO conductor_path (conductor_uuid, ord, horizontal, length) "
-			"VALUES (:uuid, :ord, :horizontal, :length)"));
-	for (int i = 0 ; i < path.size() ; ++i) {
-		insert.bindValue(QStringLiteral(":uuid"), uuid);
-		insert.bindValue(QStringLiteral(":ord"), i);
-		insert.bindValue(QStringLiteral(":horizontal"), path.at(i).horizontal ? 1 : 0);
-		insert.bindValue(QStringLiteral(":length"), path.at(i).length);
-		if (!insert.exec()) {
-			qDebug() << "projectDataBase::storeConductorPath insert error : " << insert.lastError();
-		}
-	}
+	m_dirty_conductor_paths.insert(conductor);
 	return true;
 }
 
@@ -8391,12 +8318,7 @@ bool projectDataBase::storeConductorPath(const QUuid &conductor, const Conductor
 void projectDataBase::forgetConductorPath(const QUuid &conductor)
 {
 	if (!m_conductor_paths.remove(conductor)) return;
-	QSqlQuery remove(m_data_base);
-	remove.prepare(QStringLiteral("DELETE FROM conductor_path WHERE conductor_uuid = :uuid"));
-	remove.bindValue(QStringLiteral(":uuid"), conductor.toString());
-	if (!remove.exec()) {
-		qDebug() << "projectDataBase::forgetConductorPath error : " << remove.lastError();
-	}
+	m_dirty_conductor_paths.insert(conductor);
 }
 
 /**
@@ -8426,43 +8348,7 @@ bool projectDataBase::storeConductorRouted(const QUuid &conductor, const Conduct
 		return true;
 	}
 	m_conductor_routed.insert(conductor, routed);
-
-	const QString uuid = conductor.toString();
-	for (const QString &table : {QStringLiteral("conductor_routed"), QStringLiteral("conductor_routed_segment")}) {
-		QSqlQuery remove(m_data_base);
-		remove.prepare(QStringLiteral("DELETE FROM %1 WHERE conductor_uuid = :uuid").arg(table));
-		remove.bindValue(QStringLiteral(":uuid"), uuid);
-		if (!remove.exec()) {
-			qDebug() << "projectDataBase::storeConductorRouted remove error : " << remove.lastError();
-		}
-	}
-	QSqlQuery ends(m_data_base);
-	ends.prepare(QStringLiteral(
-			"INSERT INTO conductor_routed (conductor_uuid, x1, y1, o1, x2, y2, o2) "
-			"VALUES (:uuid, :x1, :y1, :o1, :x2, :y2, :o2)"));
-	ends.bindValue(QStringLiteral(":uuid"), uuid);
-	ends.bindValue(QStringLiteral(":x1"), routed.x1);
-	ends.bindValue(QStringLiteral(":y1"), routed.y1);
-	ends.bindValue(QStringLiteral(":o1"), routed.o1);
-	ends.bindValue(QStringLiteral(":x2"), routed.x2);
-	ends.bindValue(QStringLiteral(":y2"), routed.y2);
-	ends.bindValue(QStringLiteral(":o2"), routed.o2);
-	if (!ends.exec()) {
-		qDebug() << "projectDataBase::storeConductorRouted insert error : " << ends.lastError();
-	}
-	QSqlQuery insert(m_data_base);
-	insert.prepare(QStringLiteral(
-			"INSERT INTO conductor_routed_segment (conductor_uuid, ord, horizontal, length) "
-			"VALUES (:uuid, :ord, :horizontal, :length)"));
-	for (int i = 0 ; i < routed.segments.size() ; ++i) {
-		insert.bindValue(QStringLiteral(":uuid"), uuid);
-		insert.bindValue(QStringLiteral(":ord"), i);
-		insert.bindValue(QStringLiteral(":horizontal"), routed.segments.at(i).horizontal ? 1 : 0);
-		insert.bindValue(QStringLiteral(":length"), routed.segments.at(i).length);
-		if (!insert.exec()) {
-			qDebug() << "projectDataBase::storeConductorRouted insert error : " << insert.lastError();
-		}
-	}
+	m_dirty_conductor_routed.insert(conductor);
 	return true;
 }
 
@@ -8474,6 +8360,7 @@ bool projectDataBase::storeConductorRouted(const QUuid &conductor, const Conduct
 void projectDataBase::forgetAllConductorRouted()
 {
 	m_conductor_routed.clear();
+	m_dirty_conductor_routed.clear();
 	QSqlQuery remove(m_data_base);
 	for (const QString &table : {QStringLiteral("conductor_routed"), QStringLiteral("conductor_routed_segment")}) {
 		if (!remove.exec(QStringLiteral("DELETE FROM %1").arg(table))) {
@@ -8489,13 +8376,10 @@ void projectDataBase::forgetAllConductorRouted()
 */
 void projectDataBase::storeWirePaths(const QList<Conductor *> &conductors)
 {
-	const bool own_transaction = m_data_base.transaction();
 	for (Conductor *conductor : conductors) {
 		conductor->storePath();
 	}
-	if (own_transaction) {
-		m_data_base.commit();
-	}
+	flushGeometry();
 }
 
 /**
@@ -8505,13 +8389,174 @@ void projectDataBase::storeWirePaths(const QList<Conductor *> &conductors)
 void projectDataBase::forgetConductorRouted(const QUuid &conductor)
 {
 	if (!m_conductor_routed.remove(conductor)) return;
-	for (const QString &table : {QStringLiteral("conductor_routed"), QStringLiteral("conductor_routed_segment")}) {
+	m_dirty_conductor_routed.insert(conductor);
+}
+
+/**
+	@brief projectDataBase::flushGeometry
+	Write the element_placement, conductor_layout, conductor_path and
+	conductor_routed rows changed since the last flush, in one transaction.
+*/
+void projectDataBase::flushGeometry()
+{
+	if (m_dirty_element_placements.isEmpty()
+			&& m_dirty_conductor_layouts.isEmpty()
+			&& m_dirty_conductor_paths.isEmpty()
+			&& m_dirty_conductor_routed.isEmpty()) {
+		return;
+	}
+	const QSet<QUuid> dirty_placements = m_dirty_element_placements;
+	const QSet<QUuid> dirty_layouts = m_dirty_conductor_layouts;
+	const QSet<QUuid> dirty_paths = m_dirty_conductor_paths;
+	const QSet<QUuid> dirty_routed = m_dirty_conductor_routed;
+	m_dirty_element_placements.clear();
+	m_dirty_conductor_layouts.clear();
+	m_dirty_conductor_paths.clear();
+	m_dirty_conductor_routed.clear();
+
+	const bool own_transaction = m_data_base.transaction();
+
+	if (!dirty_placements.isEmpty()) {
 		QSqlQuery remove(m_data_base);
-		remove.prepare(QStringLiteral("DELETE FROM %1 WHERE conductor_uuid = :uuid").arg(table));
-		remove.bindValue(QStringLiteral(":uuid"), conductor.toString());
-		if (!remove.exec()) {
-			qDebug() << "projectDataBase::forgetConductorRouted error : " << remove.lastError();
+		remove.prepare(QStringLiteral("DELETE FROM element_placement WHERE element_uuid = :uuid"));
+		QSqlQuery insert(m_data_base);
+		insert.prepare(QStringLiteral(
+				"INSERT INTO element_placement (element_uuid, type, x, y, rotation, horizontal_mirror, vertical_mirror, z, "
+				"centre_x, centre_y) VALUES (:uuid, :type, :x, :y, :rot, :hm, :vm, :z, :cx, :cy)"));
+		const QVariant no_centre(QMetaType::fromType<double>());
+		for (const QUuid &element : dirty_placements) {
+			const QString uuid = element.toString();
+			remove.bindValue(QStringLiteral(":uuid"), uuid);
+			if (!remove.exec()) {
+				qDebug() << "projectDataBase::flushGeometry placement remove error : " << remove.lastError();
+			}
+			auto it = m_element_placements.constFind(element);
+			if (it == m_element_placements.constEnd()) continue;
+			const ElementPlacement &placement = it.value();
+			insert.bindValue(QStringLiteral(":uuid"), uuid);
+			insert.bindValue(QStringLiteral(":type"), placement.type);
+			insert.bindValue(QStringLiteral(":x"), placement.x);
+			insert.bindValue(QStringLiteral(":y"), placement.y);
+			insert.bindValue(QStringLiteral(":rot"), placement.rotation);
+			insert.bindValue(QStringLiteral(":hm"), placement.horizontal_mirror ? 1 : 0);
+			insert.bindValue(QStringLiteral(":vm"), placement.vertical_mirror ? 1 : 0);
+			insert.bindValue(QStringLiteral(":z"), placement.z);
+			insert.bindValue(QStringLiteral(":cx"), placement.centre ? QVariant(placement.centre->x()) : no_centre);
+			insert.bindValue(QStringLiteral(":cy"), placement.centre ? QVariant(placement.centre->y()) : no_centre);
+			if (!insert.exec()) {
+				qDebug() << "projectDataBase::flushGeometry placement insert error : " << insert.lastError();
+			}
 		}
+	}
+
+	if (!dirty_layouts.isEmpty()) {
+		QSqlQuery remove(m_data_base);
+		remove.prepare(QStringLiteral("DELETE FROM conductor_layout WHERE conductor_uuid = :uuid"));
+		QSqlQuery insert(m_data_base);
+		insert.prepare(QStringLiteral(
+				"INSERT INTO conductor_layout (conductor_uuid, x, y, freeze_label, text_x, text_y, text_rotation) "
+				"VALUES (:uuid, :x, :y, :freeze, :tx, :ty, :rot)"));
+		const QVariant no_double(QMetaType(QMetaType::Double));
+		for (const QUuid &conductor : dirty_layouts) {
+			const QString uuid = conductor.toString();
+			remove.bindValue(QStringLiteral(":uuid"), uuid);
+			if (!remove.exec()) {
+				qDebug() << "projectDataBase::flushGeometry layout remove error : " << remove.lastError();
+			}
+			auto it = m_conductor_layouts.constFind(conductor);
+			if (it == m_conductor_layouts.constEnd()) continue;
+			const ConductorLayout &layout = it.value();
+			insert.bindValue(QStringLiteral(":uuid"), uuid);
+			insert.bindValue(QStringLiteral(":x"), layout.x);
+			insert.bindValue(QStringLiteral(":y"), layout.y);
+			insert.bindValue(QStringLiteral(":freeze"), layout.freeze_label ? 1 : 0);
+			insert.bindValue(QStringLiteral(":tx"), layout.text_pos ? QVariant(layout.text_pos->x()) : no_double);
+			insert.bindValue(QStringLiteral(":ty"), layout.text_pos ? QVariant(layout.text_pos->y()) : no_double);
+			insert.bindValue(QStringLiteral(":rot"), layout.text_rotation ? QVariant(*layout.text_rotation) : no_double);
+			if (!insert.exec()) {
+				qDebug() << "projectDataBase::flushGeometry layout insert error : " << insert.lastError();
+			}
+		}
+	}
+
+	if (!dirty_paths.isEmpty()) {
+		QSqlQuery remove(m_data_base);
+		remove.prepare(QStringLiteral("DELETE FROM conductor_path WHERE conductor_uuid = :uuid"));
+		QSqlQuery insert(m_data_base);
+		insert.prepare(QStringLiteral(
+				"INSERT INTO conductor_path (conductor_uuid, ord, horizontal, length) "
+				"VALUES (:uuid, :ord, :horizontal, :length)"));
+		for (const QUuid &conductor : dirty_paths) {
+			const QString uuid = conductor.toString();
+			remove.bindValue(QStringLiteral(":uuid"), uuid);
+			if (!remove.exec()) {
+				qDebug() << "projectDataBase::flushGeometry path remove error : " << remove.lastError();
+			}
+			auto it = m_conductor_paths.constFind(conductor);
+			if (it == m_conductor_paths.constEnd()) continue;
+			const ConductorPath &path = it.value();
+			for (int i = 0 ; i < path.size() ; ++i) {
+				insert.bindValue(QStringLiteral(":uuid"), uuid);
+				insert.bindValue(QStringLiteral(":ord"), i);
+				insert.bindValue(QStringLiteral(":horizontal"), path.at(i).horizontal ? 1 : 0);
+				insert.bindValue(QStringLiteral(":length"), path.at(i).length);
+				if (!insert.exec()) {
+					qDebug() << "projectDataBase::flushGeometry path insert error : " << insert.lastError();
+				}
+			}
+		}
+	}
+
+	if (!dirty_routed.isEmpty()) {
+		QSqlQuery remove_ends(m_data_base);
+		remove_ends.prepare(QStringLiteral("DELETE FROM conductor_routed WHERE conductor_uuid = :uuid"));
+		QSqlQuery remove_segs(m_data_base);
+		remove_segs.prepare(QStringLiteral("DELETE FROM conductor_routed_segment WHERE conductor_uuid = :uuid"));
+		QSqlQuery insert_ends(m_data_base);
+		insert_ends.prepare(QStringLiteral(
+				"INSERT INTO conductor_routed (conductor_uuid, x1, y1, o1, x2, y2, o2) "
+				"VALUES (:uuid, :x1, :y1, :o1, :x2, :y2, :o2)"));
+		QSqlQuery insert_segs(m_data_base);
+		insert_segs.prepare(QStringLiteral(
+				"INSERT INTO conductor_routed_segment (conductor_uuid, ord, horizontal, length) "
+				"VALUES (:uuid, :ord, :horizontal, :length)"));
+		for (const QUuid &conductor : dirty_routed) {
+			const QString uuid = conductor.toString();
+			remove_ends.bindValue(QStringLiteral(":uuid"), uuid);
+			if (!remove_ends.exec()) {
+				qDebug() << "projectDataBase::flushGeometry routed remove error : " << remove_ends.lastError();
+			}
+			remove_segs.bindValue(QStringLiteral(":uuid"), uuid);
+			if (!remove_segs.exec()) {
+				qDebug() << "projectDataBase::flushGeometry routed seg remove error : " << remove_segs.lastError();
+			}
+			auto it = m_conductor_routed.constFind(conductor);
+			if (it == m_conductor_routed.constEnd()) continue;
+			const ConductorRoutedPath &routed = it.value();
+			insert_ends.bindValue(QStringLiteral(":uuid"), uuid);
+			insert_ends.bindValue(QStringLiteral(":x1"), routed.x1);
+			insert_ends.bindValue(QStringLiteral(":y1"), routed.y1);
+			insert_ends.bindValue(QStringLiteral(":o1"), routed.o1);
+			insert_ends.bindValue(QStringLiteral(":x2"), routed.x2);
+			insert_ends.bindValue(QStringLiteral(":y2"), routed.y2);
+			insert_ends.bindValue(QStringLiteral(":o2"), routed.o2);
+			if (!insert_ends.exec()) {
+				qDebug() << "projectDataBase::flushGeometry routed insert error : " << insert_ends.lastError();
+			}
+			for (int i = 0 ; i < routed.segments.size() ; ++i) {
+				insert_segs.bindValue(QStringLiteral(":uuid"), uuid);
+				insert_segs.bindValue(QStringLiteral(":ord"), i);
+				insert_segs.bindValue(QStringLiteral(":horizontal"), routed.segments.at(i).horizontal ? 1 : 0);
+				insert_segs.bindValue(QStringLiteral(":length"), routed.segments.at(i).length);
+				if (!insert_segs.exec()) {
+					qDebug() << "projectDataBase::flushGeometry routed seg insert error : " << insert_segs.lastError();
+				}
+			}
+		}
+	}
+
+	if (own_transaction) {
+		m_data_base.commit();
 	}
 }
 
@@ -8522,6 +8567,7 @@ void projectDataBase::forgetConductorRouted(const QUuid &conductor)
 */
 void projectDataBase::flushConductorProperties()
 {
+	flushGeometry();
 	if (m_dirty_conductor_properties.isEmpty()) {
 		return;
 	}
